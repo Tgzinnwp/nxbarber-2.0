@@ -1,6 +1,11 @@
 name: Publicar na Discloud
 
 on:
+  push:
+    branches: [producao]
+    paths:
+      - .github/workflows/deploy-discloud.yml
+      - scripts/check-discloud-env.mjs
   workflow_dispatch:
 
 permissions:
@@ -26,6 +31,7 @@ jobs:
       - name: Validar a cobrança
         run: node --test scripts/billing.test.mjs
       - name: Validar configuração de produção
+        if: github.event_name == 'workflow_dispatch'
         id: config
         env:
           DISCLOUD_APP_ID: ${{ vars.DISCLOUD_APP_ID }}
@@ -36,6 +42,7 @@ jobs:
           # O .env criado pela Action deve entrar no ZIP do runner.
           sed -i '/^[[:space:]]*\.env[[:space:]]*$/d' .discloudignore
       - name: Publicar na Discloud
+        if: github.event_name == 'workflow_dispatch'
         uses: discloud/deploy-action@fae7024653d941a19daa2b6f56d2ae208e008c54
         with:
           app_id: ${{ vars.DISCLOUD_APP_ID }}
@@ -48,6 +55,7 @@ jobs:
             drizzle/**
             public/**
       - name: Verificar o site publicado
+        if: github.event_name == 'workflow_dispatch'
         env:
           PUBLIC_URL: ${{ steps.config.outputs.public_url }}
         run: |
