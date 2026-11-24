@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.local/
+.openai/
+.sites-runtime/
+data/
+releases/
+.env
+.env.*
+*.tar.gz

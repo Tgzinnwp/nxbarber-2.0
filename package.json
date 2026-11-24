@@ -1,0 +1,12 @@
+{
+  "name": "nxbarber",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch server/index.mjs --dev",
+    "start": "node --env-file-if-exists=.env server/index.mjs",
+    "package:discloud": "node scripts/package-discloud.mjs"
+  },
+  "engines": { "node": ">=24" }
+}

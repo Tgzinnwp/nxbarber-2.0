@@ -1,0 +1,9 @@
+.git
+.local
+.openai
+.sites-runtime
+.env
+node_modules
+data
+dist
+releases

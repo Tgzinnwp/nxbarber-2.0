@@ -1,0 +1,244 @@
+import { ApiError, send } from './responses.mjs';
+
+const plans = { starter: 1, profissional: 5, business: 15 };
+const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const timeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const today = () => dateFormat.format();
+const now = () => {
+  const [hour, minute] = timeFormat.format().split(':').map(Number);
+  return hour * 60 + minute;
+};
+
+const clean = (value, limit = 100) => String(value ?? '').trim().slice(0, limit);
+const required = (value, label, limit) => {
+  const result = clean(value, limit);
+  if (!result) throw new ApiError('Preencha ' + label + '.');
+  return result;
+};
+const integer = (value, min, max) => {
+  if (value === '' || value == null || !Number.isInteger(Number(value)) || Number(value) < min || Number(value) > max) {
+    throw new ApiError('Confira os valores informados.');
+  }
+  return Number(value);
+};
+const validDay = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new ApiError('Informe uma data válida.');
+  const date = new Date(value + 'T00:00:00Z');
+  if (!Number.isFinite(+date) || date.toISOString().slice(0, 10) !== value) throw new ApiError('Informe uma data válida.');
+  return value;
+};
+const key = (value) => clean(value, 90).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 55).replace(/-$/g, '');
+const uid = () => crypto.randomUUID();
+const first = (db, sql, ...params) => db.prepare(sql).get(...params);
+const all = (db, sql, ...params) => db.prepare(sql).all(...params);
+const run = (db, sql, ...params) => db.prepare(sql).run(...params);
+const publicFields = 'id,name,slug,description,address,phone,opens,closes';
+
+async function getShop(db, slug) {
+  const shop = await first(db, 'SELECT ' + publicFields + ',created FROM shops WHERE slug = ?', slug);
+  if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
+  return shop;
+}
+
+async function readShop(db, shop, publicOnly = false) {
+  const [team, services, photos, bookings, ledger] = await Promise.all([
+    all(db, publicOnly ? 'SELECT id,name,title FROM team WHERE shop=? AND active=1 ORDER BY name' : 'SELECT * FROM team WHERE shop=? ORDER BY active DESC,name', shop.id),
+    all(db, 'SELECT id,name,duration,price,active FROM services WHERE shop=? ' + (publicOnly ? 'AND active=1 ' : '') + 'ORDER BY active DESC, name', shop.id),
+    all(db, 'SELECT id,title FROM photos WHERE shop=? ORDER BY created DESC', shop.id),
+    publicOnly ? [] : all(db, 'SELECT * FROM bookings WHERE shop=? ORDER BY day DESC,start', shop.id),
+    publicOnly ? [] : all(db, 'SELECT * FROM ledger WHERE shop=? ORDER BY day DESC,id', shop.id)
+  ]);
+  return { shop, team, services, photos: photos.map((p) => ({ ...p, src: '/api/photo/' + p.id })), bookings, ledger };
+}
+
+async function bookable(db, shop, barberId, serviceId) {
+  const [barber, service] = await Promise.all([
+    first(db, 'SELECT * FROM team WHERE id=? AND shop=? AND active=1', clean(barberId), shop.id),
+    first(db, 'SELECT * FROM services WHERE id=? AND shop=? AND active=1', clean(serviceId), shop.id)
+  ]);
+  if (!barber || !service) throw new ApiError('Selecione um profissional e um serviço disponíveis.');
+  return { barber, service };
+}
+
+async function available(db, shop, day, barber, service) {
+  const occupied = await all(db, "SELECT start,end FROM bookings WHERE shop=? AND barber=? AND day=? AND status!='cancelled'", shop.id, barber.id, day);
+  const slots = [];
+  if (day < today()) return slots;
+  for (let start = shop.opens; start + service.duration <= shop.closes; start += 15) {
+    if ((day !== today() || start > now()) && !occupied.some((item) => start < item.end && item.start < start + service.duration)) {
+      slots.push(start);
+    }
+  }
+  return slots;
+}
+
+async function createBooking(db, shop, body) {
+  const { barber, service } = await bookable(db, shop, body.barber, body.service);
+  const day = validDay(body.day);
+  const start = integer(body.start, 0, 1439);
+  const end = start + service.duration;
+  const name = required(body.name, 'o nome do cliente');
+  const phone = clean(body.phone, 24).replace(/\D/g, '');
+  if (phone.length < 10 || phone.length > 13) throw new ApiError('Informe um telefone com DDD.');
+  if (start < shop.opens || (start - shop.opens) % 15 !== 0 || end > shop.closes || day < today() || (day === today() && start <= now())) {
+    throw new ApiError('Escolha um horário disponível.');
+  }
+  const id = uid();
+  const result = await run(db, `INSERT INTO bookings (id,shop,barber,service,name,phone,day,start,end,price,commission)
+    SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+      SELECT 1 FROM bookings WHERE shop=? AND barber=? AND day=? AND status!='cancelled' AND start < ? AND end > ?
+    )`, id, shop.id, barber.id, service.id, name, phone, day, start, end, service.price, Math.round(service.price * barber.commission / 100), shop.id, barber.id, day, end, start);
+  if (!result.changes) throw new ApiError('Esse horário acabou de ficar indisponível. Escolha outro.', 409);
+  return { id, day, start, service: service.name, barber: barber.name };
+}
+
+async function createShop(db, owner, body) {
+  const name = required(body.name, 'o nome da barbearia', 70);
+  const slug = key(body.slug || name);
+  if (slug.length < 3 || slug === 'estudio-nx') throw new ApiError('Escolha outro endereço para sua página.');
+  const plan = Object.hasOwn(plans, body.plan) ? body.plan : 'profissional';
+  const cycle = body.cycle === 'annual' ? 'annual' : 'monthly';
+  const barber = required(body.barber, 'seu nome');
+  const id = uid();
+  db.exec('BEGIN');
+  try {
+    run(db, 'INSERT INTO shops (id,owner,name,slug,plan,cycle,created) VALUES (?,?,?,?,?,?,?)', id, owner, name, slug, plan, cycle, Date.now());
+    run(db, 'INSERT INTO team (id,shop,name,title) VALUES (?,?,?,?)', uid(), id, barber, 'Barbeiro principal');
+    run(db, 'INSERT INTO services (id,shop,name,duration,price) VALUES (?,?,?,?,?)', uid(), id, 'Corte clássico', 30, 4500);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    if (/unique/i.test(error.message)) throw new ApiError('Essa conta ou endereço já está em uso.', 409);
+    throw error;
+  }
+  return { id, slug };
+}
+
+async function saveTeam(db, shop, body) {
+  const name = required(body.name, 'o nome do profissional');
+  const title = clean(body.title, 50) || 'Barbeiro';
+  const commission = integer(body.commission, 0, 100);
+  if (body.id) {
+    await run(db, 'UPDATE team SET name=?,title=?,commission=? WHERE id=? AND shop=?', name, title, commission, clean(body.id), shop.id);
+    return;
+  }
+  const result = await run(db, 'INSERT INTO team (id,shop,name,title,commission) SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM team WHERE shop=? AND active=1) < ?',
+    uid(), shop.id, name, title, commission, shop.id, plans[shop.plan]);
+  if (!result.changes) throw new ApiError('O plano selecionado atingiu o limite de profissionais.', 409);
+}
+
+async function saveService(db, shop, body) {
+  const name = required(body.name, 'o nome do serviço');
+  const duration = integer(body.duration, 15, 240);
+  const price = integer(body.price, 0, 10000000);
+  if (body.id) {
+    await run(db, 'UPDATE services SET name=?,duration=?,price=? WHERE id=? AND shop=?', name, duration, price, clean(body.id), shop.id);
+  } else {
+    await run(db, 'INSERT INTO services (id,shop,name,duration,price) VALUES (?,?,?,?,?)', uid(), shop.id, name, duration, price);
+  }
+}
+
+async function savePhoto(env, shop, request) {
+  if (Number(request.headers.get('content-length')) > 4200000) throw new ApiError('Escolha uma foto de até 4 MB.', 413);
+  const data = await request.formData();
+  const file = data.get('photo');
+  if (!(file instanceof File) || !file.size || file.size > 4000000) throw new ApiError('Escolha uma foto de até 4 MB.');
+  const signatures = {
+    'image/jpeg': { offset: 0, bytes: [255, 216, 255] },
+    'image/png': { offset: 0, bytes: [137, 80, 78, 71, 13, 10, 26, 10] },
+    'image/webp': { offset: 8, bytes: [87, 69, 66, 80] }
+  };
+  const signature = Object.hasOwn(signatures,file.type) ? signatures[file.type] : null;
+  const prefix = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (!signature || !signature.bytes.every((byte, i) => byte === prefix[signature.offset + i])) throw new ApiError('Use uma imagem JPG, PNG ou WebP.');
+  const title = required(data.get('title'), 'o título da foto', 80);
+  const id = uid();
+  await env.photos.put(id, file);
+  try {
+    run(env.db, 'INSERT INTO photos (id,shop,title,mime,created) VALUES (?,?,?,?,?)', id, shop.id, title, file.type, Date.now());
+  } catch (error) {
+    await env.photos.delete(id);
+    throw error;
+  }
+}
+
+export async function handleApi(request, env) {
+  const url = new URL(request.url);
+  const [area, action, sub] = url.pathname.slice(5).split('/');
+  const db = env.db;
+  const get = request.method === 'GET';
+  try {
+    if (!get && request.method !== 'POST') throw new ApiError('Método não permitido.', 405);
+    if (!get && area === 'stripe' && action === 'webhook' && sub === undefined) return await env.billing.webhook(request);
+    if (!get && request.headers.get('origin') !== url.origin) throw new ApiError('Origem inválida.', 403);
+    if (area === 'auth' && !get) return await env.auth.handle(request, action);
+    if (area === 'session' && get) return send({ authenticated: Boolean(env.auth.owner(request)), local:env.local });
+    if (area === 'photo' && get) {
+      const meta = await first(db, 'SELECT mime FROM photos WHERE id=?', action || '');
+      const photo = meta && await env.photos.get(action);
+      if (!photo) throw new ApiError('Foto não encontrada.', 404);
+      return new Response(photo.body, { headers: { 'content-type': meta.mime, 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=60' } });
+    }
+    if (area === 'public' && action) {
+      const shop = await getShop(db, action);
+      const { allowed } = env.billing.access(shop);
+      if (get && !sub) {
+        const { created, ...profile } = shop;
+        return send({ ...await readShop(db, profile, true), bookingAvailable:allowed });
+      }
+      if (!allowed) throw new ApiError('A agenda desta barbearia está indisponível.', 403);
+      if (get && sub === 'slots') {
+        const { barber, service } = await bookable(db, shop, url.searchParams.get('barber'), url.searchParams.get('service'));
+        return send({ slots: await available(db, shop, validDay(url.searchParams.get('day')), barber, service) });
+      }
+      if (!get && sub === 'book') return send(await createBooking(db, shop, await request.json()), 201);
+      throw new ApiError('Rota não encontrada.', 404);
+    }
+    const user = env.auth.owner(request);
+    if (!user) throw new ApiError('Entre na sua conta.', 401);
+    const shop = await first(db, 'SELECT * FROM shops WHERE owner=?', user);
+    if (get && area === 'dashboard') {
+      if (!shop) return send({ shop:null });
+      const billing = env.billing.summary(shop);
+      return send(billing.allowed ? { ...await readShop(db, shop), billing } : { shop, billing });
+    }
+    if (!get && area === 'shop' && !shop) return send(await createShop(db, user, await request.json()), 201);
+    if (!shop) throw new ApiError('Cadastre sua barbearia primeiro.', 404);
+    if (!get && area === 'billing') return await env.billing.start(shop, action, url.origin);
+    if (!env.billing.access(shop).allowed) throw new ApiError('Assine um plano para continuar usando o painel.', 403);
+    if (get) throw new ApiError('Rota não encontrada.', 404);
+    if (area === 'gallery' && action === 'upload') {
+      await savePhoto(env, shop, request);
+      return send({ ok: true });
+    }
+    const body = await request.json();
+    if (area === 'team' && action === 'save') await saveTeam(db, shop, body);
+    else if (area === 'service' && action === 'save') await saveService(db, shop, body);
+    else if (area === 'service' && action === 'archive') await run(db, 'UPDATE services SET active=0 WHERE id=? AND shop=?', clean(body.id), shop.id);
+    else if (area === 'team' && action === 'archive') {
+      const result = await run(db, 'UPDATE team SET active=0 WHERE id=? AND shop=? AND (SELECT count(*) FROM team WHERE shop=? AND active=1)>1', clean(body.id), shop.id, shop.id);
+      if (!result.changes) throw new ApiError('Mantenha pelo menos um profissional ativo.');
+    } else if (area === 'booking' && action === 'save') return send(await createBooking(db, shop, body), 201);
+    else if (area === 'booking' && action === 'status') {
+      if (!['completed', 'cancelled'].includes(body.status)) throw new ApiError('Status inválido.');
+      const result = await run(db, "UPDATE bookings SET status=? WHERE id=? AND shop=? AND status='scheduled'", body.status, clean(body.id), shop.id);
+      if (!result.changes) throw new ApiError('Esse agendamento já foi atualizado.', 409);
+    } else if (area === 'finance' && action === 'save') {
+      if (shop.plan === 'starter') throw new ApiError('O controle financeiro está disponível a partir do plano Profissional.', 403);
+      const kind = body.kind === 'expense' ? 'expense' : 'income';
+      await run(db, 'INSERT INTO ledger (id,shop,title,kind,amount,day) VALUES (?,?,?,?,?,?)', uid(), shop.id, required(body.title, 'a descrição'), kind, integer(body.amount, 1, 100000000), validDay(body.day));
+    } else if (area === 'gallery' && action === 'delete') {
+      const id = clean(body.id);
+      const result = await run(db, 'DELETE FROM photos WHERE id=? AND shop=?', id, shop.id);
+      if (result.changes) await env.photos.delete(id);
+    } else if (area === 'settings') {
+      const opens = integer(body.opens, 0, 1439);
+      const closes = integer(body.closes, opens + 15, 1439);
+      await run(db, 'UPDATE shops SET name=?,description=?,address=?,phone=?,opens=?,closes=? WHERE id=?', required(body.name, 'o nome', 70), clean(body.description, 280), clean(body.address, 150), clean(body.phone, 24), opens, closes, shop.id);
+    } else throw new ApiError('Rota não encontrada.', 404);
+    return send({ ok: true });
+  } catch (error) {
+    if (!(error instanceof ApiError) && !(error instanceof SyntaxError)) console.error(error);
+    return send({ error: error instanceof ApiError ? error.message : error instanceof SyntaxError ? 'Dados inválidos.' : 'Não foi possível concluir a operação. Tente de novo.' }, error.status ?? (error instanceof SyntaxError ? 400 : 500));
+  }
+}

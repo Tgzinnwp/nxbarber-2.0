@@ -1,0 +1,45 @@
+# NxBarber
+
+Aplicação de gestão para barbearias com página institucional, painel de administração e perfil de agendamento por barbearia.
+
+## Rodar localmente
+
+Com Node.js 24 ou posterior, execute `npm run dev` e abra [localhost:3000](http://localhost:3000/). O servidor escuta apenas no endereço local e abre o painel como proprietário de desenvolvimento. SQLite e fotos ficam em `.local/`. Para testar cadastro, login e saída, execute `npm run dev -- --accounts`. Use `NXBARBER_PORT` e `NXBARBER_DATA_DIR` para alterar a porta e o diretório local.
+
+- `/` apresenta os recursos e a seleção de planos.
+- `/demo` abre um painel com dados de exemplo e alterações temporárias.
+- `/cadastro` cria a barbearia e o primeiro profissional.
+- `/painel` gerencia agenda, equipe, serviços, clientes, financeiro e galeria.
+- `/b/{endereço}` é o perfil de agendamento da barbearia. A página `/b/estudio-nx` é uma demonstração.
+
+## Discloud
+
+O `discloud.config` usa o padrão do NxBarber anterior, com `TYPE=site`, `ID=nxbarber`, a versão LTS atual do Node.js e `npm start`. O servidor de produção escuta em `0.0.0.0:8080` e oferece cadastro e login por e-mail e senha. [Requisitos da Discloud](https://docs.discloud.com/faq/general-questions/how-to-create-a-subdomain).
+
+1. Se o NxBarber ainda não estiver cadastrado na Discloud, confirme que `ID` em `discloud.config` corresponde ao subdomínio reservado. Gere o ZIP com `npm run package:discloud` e envie `releases/nxbarber-discloud.zip` pelo painel da hospedagem. [Formato do ZIP](https://docs.discloud.com/faq/general-questions/what-is-the-root-of-the-project).
+2. No GitHub, abra **Settings → Secrets and variables → Actions**. Em **Variables**, adicione `DISCLOUD_APP_ID` com o ID copiado da ficha do aplicativo na Discloud. Em **Secrets**, adicione `DISCLOUD_TOKEN` com o token da API da hospedagem e `NXBARBER_ENV_FILE` com o conteúdo completo do `.env` de produção, seguindo a seção abaixo. [Token da Discloud](https://docs.discloud.com/faq/general-questions/how-can-i-get-my-discloud-api-token) · [Secrets do GitHub](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
+3. Para atualizar, envie as mudanças à branch `producao` e execute **Actions → Publicar na Discloud → Run workflow** nessa branch. A Action valida a cobrança, atualiza a aplicação existente e consulta `/healthz`. O banco SQLite e as fotos ficam em `data/` ou no `NXBARBER_DATA_DIR` configurado. Faça um backup antes da primeira atualização e mantenha o mesmo diretório de dados. [Action oficial da Discloud](https://github.com/discloud/deploy-action).
+
+## Assinaturas NxBarber
+
+O cadastro da barbearia inicia 14 dias de acesso sem cartão nos planos Starter, Profissional e Business, tanto no mensal quanto no anual. A partir do fim do teste, o painel oferece o Checkout. O acesso ao painel e a novas reservas volta após a Stripe confirmar o pagamento. Cobranças e faturas usam o e-mail da conta proprietária.
+
+1. Na conta Stripe **NxSystems**, em modo de produção, abra **Workbench → API keys → Create restricted key**. Dê permissão de escrita a **Customers**, **Checkout Sessions** e **Customer Portal** e leitura a **Subscriptions** e **Invoices**. Salve a chave `rk_live_…` como `STRIPE_API_KEY`. O código já contém os seis IDs de preço de produção. [Chaves de API da Stripe](https://docs.stripe.com/keys).
+2. Em **Workbench → Webhooks**, adicione um destino HTTPS para eventos da própria conta, com payload **Snapshot**. Use a origem atribuída ao NxBarber seguida de `/api/stripe/webhook` e copie o segredo de assinatura `whsec_…` desse destino para `STRIPE_WEBHOOK_SECRET`. [Configuração de webhooks](https://docs.stripe.com/webhooks).
+
+   - `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`
+   - `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`
+   - `invoice.paid`, `invoice.payment_failed`
+
+3. No **Portal do Cliente** de produção, salve a configuração com histórico de faturas e atualização da forma de pagamento habilitados. Deixe a edição de e-mail desativada para preservar o vínculo com a conta do NxBarber. Se habilitar recibos e avisos de pagamento, essas preferências se aplicam à conta Stripe inteira. [Configuração do Portal do Cliente](https://docs.stripe.com/customer-management/configure-portal) · [E-mails da Stripe](https://dashboard.stripe.com/settings/emails).
+4. Preencha `NXBARBER_ENV_FILE` nos **Secrets** do GitHub com as três linhas abaixo. Substitua o domínio de exemplo pela origem HTTPS da aplicação, sem caminho. Se já existir um `.env` na Discloud, inclua nele todas as variáveis que precisam ser preservadas, pois a Action substitui o arquivo de produção. Mantenha as chaves no campo protegido do GitHub. [Arquivo de ambiente na Discloud](https://docs.discloud.com/faq/general-questions/.env-file).
+
+   ```dotenv
+   NXBARBER_PUBLIC_URL=https://nxbarber.discloud.app
+   STRIPE_API_KEY=<chave-restrita-de-producao>
+   STRIPE_WEBHOOK_SECRET=<segredo-do-webhook-de-producao>
+   ```
+
+5. Execute **Publicar na Discloud** na branch `producao`. No Workbench, confira o status HTTP `2xx` de uma entrega ao endpoint. Valide o Checkout e o Portal do Cliente ponta a ponta em um sandbox da Stripe antes de cobrar clientes. Em sandbox, use uma chave `rk_test_…`, o segredo do destino de teste e `NXBARBER_STRIPE_PRICES` com um JSON que mapeie `starter`, `profissional` e `business` para objetos com IDs `monthly` e `annual` da sandbox. [Ambientes de teste da Stripe](https://docs.stripe.com/sandboxes).
+
+Execute `node --test scripts/billing.test.mjs` para verificar os seis pares de plano e periodicidade, incluindo a expiração do teste e a sincronização com eventos simulados da Stripe. Para testar o cadastro e o login em uma instância local com credenciais de sandbox, use `node --env-file-if-exists=.env server/index.mjs --dev --accounts`.

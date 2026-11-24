@@ -1,0 +1,55 @@
+name: Publicar na Discloud
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nxbarber-producao-discloud
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/producao'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Validar a cobrança
+        run: node --test scripts/billing.test.mjs
+      - name: Validar configuração de produção
+        id: config
+        env:
+          DISCLOUD_APP_ID: ${{ vars.DISCLOUD_APP_ID }}
+          DISCLOUD_TOKEN: ${{ secrets.DISCLOUD_TOKEN }}
+          NXBARBER_ENV_FILE: ${{ secrets.NXBARBER_ENV_FILE }}
+        run: |
+          node scripts/check-discloud-env.mjs
+          # O .env criado pela Action deve entrar no ZIP do runner.
+          sed -i '/^[[:space:]]*\.env[[:space:]]*$/d' .discloudignore
+      - name: Publicar na Discloud
+        uses: discloud/deploy-action@fae7024653d941a19daa2b6f56d2ae208e008c54
+        with:
+          app_id: ${{ vars.DISCLOUD_APP_ID }}
+          token: ${{ secrets.DISCLOUD_TOKEN }}
+          env: ${{ secrets.NXBARBER_ENV_FILE }}
+          glob: |
+            discloud.config
+            package.json
+            server/**
+            drizzle/**
+            public/**
+      - name: Verificar o site publicado
+        env:
+          PUBLIC_URL: ${{ steps.config.outputs.public_url }}
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 5 --max-time 10 "$PUBLIC_URL/healthz" |
+            node --input-type=module -e 'import { readFileSync } from "node:fs"; const health = JSON.parse(readFileSync(0, "utf8")); if (health.app !== "nxbarber" || health.status !== "ok") process.exit(1);'
