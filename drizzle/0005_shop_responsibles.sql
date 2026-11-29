@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS shop_responsibles (
+  shop TEXT PRIMARY KEY REFERENCES shops(id) ON DELETE CASCADE,
+  full_name TEXT NOT NULL,
+  cpf TEXT NOT NULL
+);

@@ -1,4 +1,4 @@
-import { cash, displayDate, empty, field, html, icon, initials, loadingStatus, notification, publicPath, select, time, today } from './ui.js';
+import { cash, displayDate, empty, field, html, icon, initials, loadingStatus, notification, publicPath, responsibleInputs, select, time, today } from './ui.js';
 import { bookingFields, stepDay } from './booking.js';
 import { panelDateField, panelMonthField } from './panel-calendar.js';
 import { plans } from './marketing.js';
@@ -200,27 +200,32 @@ function billingCard({ shop, billing }, confirming = false) {
     detail = 'Atualize a página para consultar o pagamento.';
   }
   const action = billing?.manage ? 'portal' : 'checkout';
-  const button = action === 'portal' ? 'Gerenciar assinatura' : 'Assinar';
+  const button = action === 'portal' ? 'Gerenciar assinatura' : 'Escolher forma de pagamento';
   return `<section class="panel-card plan-summary"><h2>Plano ${plan?.name ?? ''}</h2>
     <p>${plan ? cash(annual ? plan.year : plan.month) : ''} / ${annual ? 'ano' : 'mês'}</p>
-    ${billing?.email ? `<p>Faturas e cobranças em <strong>${html(billing.email)}</strong></p>` : ''}
+    ${billing?.email ? `<p>E-mail da conta <strong>${html(billing.email)}</strong></p>` : ''}
     <div class="plan-notice">${notification(label,'info',detail)}
       ${billing?.configured && (billing.manage || !remaining) ? `<form data-stripe-action="${action}">
+        ${action === 'checkout' ? '<p class="form-hint">Você escolherá como pagar e confirmará a assinatura na Stripe.</p>' : ''}
         <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary">${button}</button>
       </form>` : billing?.configured && remaining ? '<p class="form-hint">Você pode assinar ao fim do teste.</p>'
         : billing && !billing.allowed ? '<p class="form-hint">A assinatura está indisponível neste momento.</p>' : ''}
     </div></section>`;
 }
 
-function settings(data) {
+function settings(data, { confirming = false, limited = false } = {}) {
   const x = data.shop;
-  return heading('Configurações','Edite as informações que seus clientes veem na página de agendamento.') +
-    `<div class="settings-grid"><section class="panel-card"><div class="panel-card-heading"><h2>Perfil da barbearia</h2>${icon('settings',20)}</div><form id="settings-form"><div class="form-grid">
+  const profile = limited ? '' : `
       ${field('Nome da barbearia','name','text',x.name,'required maxlength="70"')}${field('Telefone','phone','tel',x.phone,'maxlength="24"')}
       ${field('Endereço','address','text',x.address,'maxlength="150"')}${field('Link da sua página','slug','text',publicPath(x.slug),'readonly')}
       ${field('Abertura','opens','time',time(x.opens))}${field('Fechamento','closes','time',time(x.closes))}
-      <label class="field full-width"><span>Descrição</span><textarea name="description" maxlength="280" rows="3">${html(x.description)}</textarea></label></div><p class="form-error" role="alert"></p><button class="btn btn-outline" type="submit">${icon('check',17)} Salvar alterações</button></form></section>
-      ${billingCard(data)}</div>`;
+      <label class="field full-width"><span>Descrição</span><textarea name="description" maxlength="280" rows="3">${html(x.description)}</textarea></label>`;
+  return heading('Configurações','Gerencie os dados da barbearia e da assinatura.') +
+    `<div class="settings-grid"><section class="panel-card"><div class="panel-card-heading"><h2>${limited ? 'Dados do responsável' : 'Perfil da barbearia'}</h2>${icon('settings',20)}</div><form id="settings-form"><div class="form-grid">
+      ${profile}
+      ${data.responsible ? `${limited ? '' : '<h3 class="full-width">Dados do responsável</h3>'}${responsibleInputs(data.responsible)}<p class="form-hint full-width">Estes dados ficam restritos ao painel e à administração.</p>` : ''}
+      </div><p class="form-error" role="alert"></p><button class="btn btn-outline" type="submit">${icon('check',17)} Salvar alterações</button></form></section>
+      ${billingCard(data, confirming)}</div>`;
 }
 
 const tabs = [...operationTabs, ...otherTabs];
@@ -249,8 +254,8 @@ export function dashboard(data, state, demo, local) {
       ${data.restriction ? `<section class="panel-card plan-summary">
         <h2>${data.restriction.state === 'paused' ? 'Barbearia pausada' : 'Barbearia suspensa'}</h2>
         ${notification('Acesso restrito pela administração.','warning',data.restriction.reason)}
-      </section>` : billingCard(data, state.confirming)}
-      <div class="account-links"><a class="text-link" href="/painel?aba=configuracoes">Atualizar status</a>
+      </section>` : state.tab === 'configuracoes' ? settings(data, { confirming:state.confirming, limited:true }) : billingCard(data, state.confirming)}
+      <div class="account-links"><a class="text-link" href="/painel?aba=configuracoes">${state.tab === 'configuracoes' ? 'Atualizar status' : 'Configurações'}</a>
       <button class="text-link" type="button" data-signout>Sair</button></div>
     </div></main>`;
   }

@@ -1,4 +1,4 @@
-import { api, brand, field, html, icon, modal, pendingButton, renderNotification, select, toast } from './ui.js';
+import { api, brand, field, html, icon, mins, modal, pendingButton, renderNotification, responsibleInputs, select, time, toast, today } from './ui.js';
 
 const root = document.querySelector('#admin-root');
 const dialog = document.querySelector('#dialog');
@@ -12,7 +12,8 @@ const billingStatuses = {
 const actions = {
   access:'Alteração de acesso', plan:'Troca de plano', pause_collection:'Cobrança pausada',
   resume_collection:'Cobrança retomada', schedule_cancel:'Cancelamento agendado',
-  undo_cancel:'Cancelamento desfeito', delete:'Barbearia excluída'
+  undo_cancel:'Cancelamento desfeito', delete:'Barbearia excluída', profile:'Cadastro atualizado',
+  adjust_renewal:'Ajuste da próxima cobrança'
 };
 const escape = html;
 const formatDate = value => new Intl.DateTimeFormat('pt-BR',{
@@ -125,6 +126,7 @@ function openShop(shop) {
   detailShop = shop.id;
   modal(escape(shop.name),`<div class="admin-detail">
     <p>${shop.bookings} agendamentos · <a class="text-link" href="/b/${encodeURIComponent(shop.slug)}" target="_blank" rel="noopener">Página pública</a></p>
+    <section><h3>Dados cadastrados</h3><div data-profile-detail role="status">Carregando cadastro…</div></section>
     <section><h3>Acesso</h3>${form('access',`
       ${select('Estado da barbearia','state',Object.entries(states),shop.state)}
       ${field('Motivo exibido à barbearia','reason','text',shop.reason,'maxlength="240"')}
@@ -132,7 +134,9 @@ function openShop(shop) {
     </section>
     <section><h3>Plano</h3>${form('plan',`
       ${select('Plano da barbearia','plan',Object.entries(plans),shop.plan)}
-      <p class="form-hint">A troca mantém a periodicidade. Em uma assinatura ativa, o novo preço vale para o próximo ciclo.</p>`,'Salvar plano')}
+      ${select('Periodicidade da assinatura','cycle',[['monthly','Mensal'],['annual','Anual']],shop.cycle,
+        shop.billingStatus && !['canceled','incomplete_expired'].includes(shop.billingStatus) ? 'disabled' : '')}
+      <p class="form-hint">A periodicidade pode ser editada antes da assinatura ou após seu encerramento. Em uma assinatura ativa, o novo preço vale para o próximo ciclo.</p>`,'Salvar plano')}
     </section>
     <section><h3>Cobrança na Stripe</h3><div data-billing-detail role="status">Consultando assinatura e faturas…</div></section>
     <section class="admin-danger"><h3>Excluir barbearia</h3>${form('delete',`
@@ -140,13 +144,39 @@ function openShop(shop) {
       ${field('Endereço da barbearia','confirmation','text','','required maxlength="55"')}`,'Excluir definitivamente','trash')}
     </section>
   </div>`);
+  void showProfile(shop.id);
   void showBilling(shop.id);
+}
+
+async function showProfile(shopId) {
+  const element = dialog.querySelector('[data-profile-detail]');
+  try {
+    const profile = await api('admin/profile?' + new URLSearchParams({shop:shopId}));
+    if (!element.isConnected || detailShop !== shopId) return;
+    element.removeAttribute('role');
+    element.innerHTML = `
+      <p>Cadastro em <strong>${formatDate(profile.created)}</strong> · Fim do teste grátis em <strong>${formatDate(profile.trialEndsAt)}</strong></p>
+      ${form('profile',`<div class="form-grid">
+        ${field('Nome da barbearia','name','text',profile.name,'required maxlength="70"')}
+        ${field('Endereço público da página','slug','text',profile.slug,'required maxlength="55"')}
+        ${field('E-mail da conta','email','email',profile.email,'required maxlength="254"')}
+        ${field('Nome do barbeiro titular','barber','text',profile.barber,'required maxlength="100"')}
+        ${responsibleInputs(profile.responsible)}
+        ${field('Telefone','phone','tel',profile.phone,'maxlength="24"')}
+        ${field('Endereço físico','address','text',profile.address,'maxlength="150"')}
+        ${field('Abertura','opens','time',time(profile.opens))}
+        ${field('Fechamento','closes','time',time(profile.closes))}
+        <label class="field full-width"><span>Descrição</span><textarea name="description" maxlength="280" rows="3">${escape(profile.description)}</textarea></label>
+      </div><p class="form-hint">O endereço público define o link da página. Alterar o e-mail encerra as sessões da barbearia.</p>`,'Salvar cadastro')}`;
+  } catch (error) {
+    if (element.isConnected && detailShop === shopId) renderNotification(element,error.message,'error');
+  }
 }
 
 async function showBilling(shopId) {
   const element = dialog.querySelector('[data-billing-detail]');
   try {
-    const { subscription, invoices } = await api('admin/billing?' + new URLSearchParams({shop:shopId}));
+    const { subscription, invoices, canScheduleDiscount, renewal } = await api('admin/billing?' + new URLSearchParams({shop:shopId}));
     if (!element.isConnected || detailShop !== shopId) return;
     const stripeLink = ({dashboardUrl}, label) =>
       `<a class="text-link" href="${escape(dashboardUrl)}" target="_blank" rel="noopener">${escape(label)}</a>`;
@@ -157,11 +187,23 @@ async function showBilling(shopId) {
     const renewalButton = subscription?.cancelScheduled
       ? form('undo_cancel','','Desfazer cancelamento')
       : form('schedule_cancel','','Cancelar no fim do ciclo');
+    const adjustmentForm = form('adjust_renewal',`
+      ${select('Motivo do ajuste','reason',canScheduleDiscount ? [['cancel','Cancelamento'],['discount','Desconto']] : [['cancel','Cancelamento']], 'cancel')}
+      ${field('Data do ajuste','date','date','','required min="' + today() + '"')}
+      <div data-discount-fields hidden>${field('Desconto (%)','percent','number','','min="0.01" max="100" step="0.01" disabled')}
+        <p class="form-hint">O desconto vale para a próxima fatura. Escolha uma data posterior à próxima renovação.</p>
+      </div>
+      ${canScheduleDiscount ? '' : '<p class="form-hint">O desconto precisa ser habilitado na integração da Stripe.</p>'}
+      <p class="form-hint">A data escolhida será aplicada às 12h de Brasília. O cancelamento encerra a assinatura até a próxima renovação.</p>`,'Salvar ajuste');
     element.removeAttribute('role');
     element.innerHTML = `
       ${subscription ? `<p>Assinatura ${escape(billingStatuses[subscription.status] ?? subscription.status)} · ${stripeLink(subscription,'Abrir na Stripe')}</p>`
         : '<p>Sem assinatura na Stripe.</p>'}
+      ${subscription?.cancelAt ? `<p>Cancelamento agendado para <strong>${formatDate(subscription.cancelAt * 1000)}</strong></p>`
+        : editable && subscription?.currentPeriodEnd ? `<p>Próxima renovação em <strong>${formatDate(subscription.currentPeriodEnd * 1000)}</strong></p>` : ''}
       ${editable ? `<div class="admin-controls">${paymentButton}${renewalButton}</div>` : ''}
+      ${renewal ? `<p>Desconto de ${renewal.percent}% na próxima fatura · ${renewal.appliedAt ? 'Fatura programada' : 'Aguardando emissão da fatura'} para ${formatDate(renewal.finalizeAt * 1000)}</p>`
+        : subscription?.canAdjustRenewal && subscription.currentPeriodEnd ? `<details><summary>Ajustar próxima cobrança</summary>${adjustmentForm}</details>` : ''}
       ${invoices.length ? `<ul class="admin-invoices">${invoices.map(invoice => `<li>
         <span>${stripeLink(invoice,invoice.number ?? 'Fatura')} · ${dateOnly(invoice.created * 1000)}</span>
         <span>${escape(new Intl.NumberFormat('pt-BR',{style:'currency',currency:invoice.currency.toUpperCase()}).format(invoice.amount / 100))} · ${escape(billingStatuses[invoice.status] ?? invoice.status)}</span>
@@ -204,6 +246,10 @@ document.addEventListener('submit', async event => {
       return;
     }
     const action = target.dataset.action;
+    if (action === 'profile') {
+      body.opens = mins(body.opens);
+      body.closes = mins(body.closes);
+    }
     const result = await api('admin/shops',{...body,action,id:detailShop});
     dialog.close();
     toast(result.photosPending ? 'Barbearia excluída. A limpeza de arquivos será retomada automaticamente.' : 'Alteração concluída.',result.photosPending ? 'warning' : 'success');
@@ -214,6 +260,16 @@ document.addEventListener('submit', async event => {
   } finally {
     restore();
   }
+});
+
+dialog.addEventListener('change', event => {
+  const select = event.target;
+  if (select.name !== 'reason' || select.form?.dataset.action !== 'adjust_renewal') return;
+  const discount = select.value === 'discount';
+  const form = select.form;
+  form.querySelector('[data-discount-fields]').hidden = !discount;
+  form.elements.percent.disabled = !discount;
+  form.elements.percent.required = discount;
 });
 
 document.addEventListener('click', async event => {

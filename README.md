@@ -61,3 +61,7 @@ Para executar ações de cobrança a partir do painel, a chave restrita da Strip
 A exclusão permanente exige confirmar o endereço da barbearia e encerrar suas assinaturas pendentes na Stripe. Ela remove os cadastros e arquivos da barbearia no NxBarber. A conta de login do proprietário e o histórico financeiro mantido pela Stripe são preservados.
 
 Execute `node --test scripts/billing.test.mjs scripts/admin.test.mjs` para verificar permissões, cobrança, restrições de acesso e exclusão com dados de teste.
+
+O CPF e o nome completo do responsável ficam disponíveis no cadastro autenticado da barbearia e nos detalhes da área administrativa. Ao fim do teste grátis, a aba **Configurações** oferece o Checkout da Stripe para escolher a forma de pagamento e confirmar a assinatura. A data de fim do teste é exibida para consulta.
+
+Em **Ajustar próxima cobrança**, o cancelamento pode ser programado até a próxima renovação. Um desconto adia e reduz apenas a próxima fatura de renovação elegível. Para habilitar descontos, inclua `invoice.created` no destino de webhook do NxBarber, habilite **Invoices: Write** e **Coupons: Write** na chave restrita e defina `NXBARBER_RENEWAL_DISCOUNTS=1`. O painel mostra quando a fatura ainda aguarda o evento da Stripe e quando o ajuste foi aplicado. [Finalização programada de faturas](https://docs.stripe.com/invoicing/scheduled-finalization).

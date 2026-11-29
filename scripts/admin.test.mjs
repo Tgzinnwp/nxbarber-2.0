@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -15,19 +15,38 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
   const db = new DatabaseSync(':memory:');
   try {
     db.exec('PRAGMA foreign_keys = ON');
-    for (const schema of ['0000_nxbarber','0001_accounts','0002_billing','0003_shop_primary_barbers','0004_platform_admin']) {
+    for (const schema of ['0000_nxbarber','0001_accounts','0002_billing','0003_shop_primary_barbers','0004_platform_admin','0005_shop_responsibles','0006_renewal_discounts']) {
       db.exec(readFileSync(new URL('../drizzle/' + schema + '.sql', import.meta.url),'utf8'));
     }
+    const seconds = Math.floor(Date.now() / 1000);
+    const cycleEnd = seconds + 8 * 86400;
+    const dateIn = days => new Date((seconds + days * 86400) * 1000).toISOString().slice(0,10);
     const subscription = {
       id:'sub_test', customer:'cus_test', livemode:false, status:'active',
-      items:{data:[{id:'si_test',price:{id:'price_pro'},quantity:1}]}
+      items:{data:[{id:'si_test',price:{id:'price_pro'},quantity:1,current_period_end:cycleEnd}]}
     };
+    const renewal = {id:'in_renewal',customer:'cus_test',livemode:false,subscription:'sub_test',
+      billing_reason:'subscription_cycle',created:cycleEnd,status:'draft',discounts:['di_existing']};
     const fieldsSent = [];
     const billing = createBilling(db,{
-      key:'rk_test_fixture',webhookSecret:'whsec_fixture',
+      key:'rk_test_fixture',webhookSecret:'whsec_fixture',renewalDiscounts:true,
       prices:{profissional:{monthly:'price_pro'},starter:{monthly:'price_starter'}},
       request:async (resource, options) => {
         const url = new URL(resource);
+        if (url.pathname === '/v1/coupons') {
+          assert.deepEqual(Object.fromEntries(options.body),{
+            name:'Desconto na próxima renovação NxBarber',percent_off:'20',duration:'once',max_redemptions:'1'
+          });
+          return Response.json({id:'coupon_fixture',livemode:false});
+        }
+        if (url.pathname === '/v1/invoices/in_renewal') {
+          if (options.method === 'POST') {
+            const fields = Object.fromEntries(options.body);
+            fieldsSent.push(fields);
+            renewal.metadata = { nxbarber_renewal_coupon:fields['metadata[nxbarber_renewal_coupon]'] };
+          }
+          return Response.json(renewal);
+        }
         if (url.pathname === '/v1/invoices') {
           assert.equal(url.searchParams.get('customer'),'cus_test');
           return Response.json({data:[{id:'in_test',total:6990,currency:'brl',created:1,status:'paid'}]});
@@ -44,6 +63,10 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
           if ('pause_collection[behavior]' in fields) subscription.pause_collection = {behavior:fields['pause_collection[behavior]']};
           if ('pause_collection' in fields) subscription.pause_collection = null;
           if ('cancel_at_period_end' in fields) subscription.cancel_at_period_end = fields.cancel_at_period_end === 'true';
+          if ('cancel_at' in fields) {
+            subscription.cancel_at = Number(fields.cancel_at) || null;
+            subscription.metadata = {nxbarber_cancel_at:fields['metadata[nxbarber_cancel_at]']};
+          }
         }
         return Response.json(subscription);
       }
@@ -61,7 +84,10 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
         body:body === undefined ? undefined : JSON.stringify(body)
       }),env);
     const manage = (id,action,fields = {}) => api('admin/shops',{id,action,...fields},{admin:true});
-    const shop = await (await api('shop',{name:'Barbearia teste',barber:'Titular',plan:'profissional'},{tenant:true})).json();
+    db.prepare("INSERT INTO accounts (id,email,salt,password_hash) VALUES ('owner','original@example.test','salt','hash')").run();
+    const signup = {name:'Barbearia teste',barber:'Titular',plan:'profissional',fullName:'Responsável Inicial',cpf:'000.000.001-91'};
+    assert.equal((await api('shop',{...signup,cpf:'000.000.000-00'},{tenant:true})).status,400);
+    const shop = await (await api('shop',signup,{tenant:true})).json();
     assert.ok(shop.id);
     assert.equal((await api('admin/shops',undefined,{tenant:true})).status,401);
     assert.equal((await api('admin/login',{token},{requestOrigin:'https://other.example'})).status,403);
@@ -75,6 +101,21 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     adminCookie = header.split(';')[0];
     assert.equal((await api('dashboard',undefined,{admin:true})).status,401);
     assert.equal((await api('admin/shops?id=' + shop.id,undefined,{admin:true})).status,200);
+    assert.equal((await api('admin/profile?shop=' + shop.id,undefined,{tenant:true})).status,401);
+    const detailsBefore = await (await api('admin/profile?shop=' + shop.id,undefined,{admin:true})).json();
+    assert.deepEqual(detailsBefore.responsible,{fullName:'Responsável Inicial',cpf:'00000000191'});
+    assert.equal(detailsBefore.trialEndsAt - detailsBefore.created,14 * 86400000);
+    assert.equal((await api('settings',{...detailsBefore,fullName:'Responsável Atualizado',cpf:'000.000.002-72'},{tenant:true})).status,200);
+    assert.equal((await manage(shop.id,'profile',{...detailsBefore,fullName:'Responsável Editado',cpf:'00000000191',
+      email:'alterado@example.test',barber:'Titular Alterado',trialEndsAt:0})).status,200);
+    const profile = await (await api('admin/profile?shop=' + shop.id,undefined,{admin:true})).json();
+    assert.equal(profile.email,'alterado@example.test');
+    assert.equal(profile.barber,'Titular Alterado');
+    assert.equal(profile.trialEndsAt,detailsBefore.trialEndsAt);
+    assert.deepEqual(profile.responsible,{fullName:'Responsável Editado',cpf:'00000000191'});
+    const publicShop = await (await api('public/' + shop.slug)).json();
+    assert.equal(publicShop.responsible,undefined);
+    assert.ok(!JSON.stringify(publicShop).includes('00000000191'));
 
     assert.equal((await manage(shop.id,'access',{state:'paused',reason:'Manutenção'})).status,200);
     const paused = await (await api('dashboard',undefined,{tenant:true})).json();
@@ -104,6 +145,25 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
       assert.equal((await manage(shop.id,action)).status,200);
       assert.deepEqual(fieldsSent.at(-1),{...expected,'expand[0]':'latest_invoice'});
     }
+    assert.equal((await manage(shop.id,'adjust_renewal',{reason:'cancel',date:dateIn(6)})).status,200);
+    assert.equal(fieldsSent.at(-1).proration_behavior,'none');
+    assert.equal((await manage(shop.id,'undo_cancel')).status,200);
+    assert.equal(subscription.cancel_at,null);
+    assert.equal((await manage(shop.id,'adjust_renewal',{reason:'discount',date:dateIn(12),percent:'0'})).status,400);
+    assert.equal((await manage(shop.id,'adjust_renewal',{reason:'discount',date:dateIn(12),percent:'20'})).status,200);
+    assert.equal((await manage(shop.id,'adjust_renewal',{reason:'discount',date:dateIn(13),percent:'20'})).status,409);
+    const event = JSON.stringify({type:'invoice.created',livemode:false,data:{object:renewal}});
+    const signature = createHmac('sha256','whsec_fixture').update(seconds + '.' + event).digest('hex');
+    const webhook = () => handleApi(new Request(origin + '/api/stripe/webhook',{
+      method:'POST',body:event,headers:{'stripe-signature':`t=${seconds},v1=${signature}`}
+    }),env);
+    assert.equal((await webhook()).status,200);
+    assert.equal(fieldsSent.at(-1)['discounts[0][discount]'],'di_existing');
+    assert.equal(fieldsSent.at(-1)['discounts[1][coupon]'],'coupon_fixture');
+    assert.equal(fieldsSent.at(-1).automatically_finalizes_at,String(Date.parse(dateIn(12) + 'T15:00:00Z') / 1000));
+    const mutations = fieldsSent.length;
+    assert.equal((await webhook()).status,200);
+    assert.equal(fieldsSent.length,mutations);
     assert.equal((await manage(shop.id,'delete',{confirmation:'errado'})).status,400);
     assert.equal((await manage(shop.id,'delete',{confirmation:shop.slug})).status,409);
     subscription.status = 'canceled';

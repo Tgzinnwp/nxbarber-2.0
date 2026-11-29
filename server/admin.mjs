@@ -1,10 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ApiError, send } from './responses.mjs';
+import { trialEndsAt } from './billing.mjs';
+import { clean, readResponsible, responsibleFields, shopSlug, updateShopProfile, writeResponsible } from './shop-profile.mjs';
 
 const sessionSeconds = 8 * 60 * 60;
 const pageSize = 30;
 const accessStates = new Set(['active', 'paused', 'suspended']);
-const billingActions = new Set(['plan', 'pause_collection', 'resume_collection', 'schedule_cancel', 'undo_cancel']);
+const billingActions = new Set(['plan', 'pause_collection', 'resume_collection', 'schedule_cancel', 'undo_cancel', 'adjust_renewal']);
 const sha256 = input => createHash('sha256').update(input).digest('hex');
 
 export function createAdmin(db, { tokenHash, production, billing, photos }) {
@@ -20,7 +22,8 @@ export function createAdmin(db, { tokenHash, production, billing, photos }) {
   };
   const authenticated = request => Boolean(findSession.get(sessionKey(request), Date.now()));
   const restriction = db.prepare('SELECT state,reason FROM shop_controls WHERE shop=?');
-  const findShop = db.prepare('SELECT id,slug,plan,cycle FROM shops WHERE id=?');
+  const findShop = db.prepare('SELECT * FROM shops WHERE id=?');
+  const primaryBarber = db.prepare('SELECT t.id,t.name FROM shop_primary_barbers p JOIN team t ON t.id=p.barber AND t.shop=p.shop WHERE p.shop=?');
   const audit = db.prepare('INSERT INTO admin_audit (shop,action,detail,created) VALUES (?,?,?,?)');
 
   function transaction(operation) {
@@ -72,6 +75,32 @@ export function createAdmin(db, { tokenHash, production, billing, photos }) {
     const shop = findShop.get(String(body?.id ?? ''));
     if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
     const action = body.action;
+    if (action === 'profile') {
+      const responsible = responsibleFields(body);
+      const slug = shopSlug(body.slug);
+      if (slug.length < 3 || slug === 'estudio-nx') throw new ApiError('Escolha outro endereço para a página.');
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError('Informe um e-mail válido.');
+      const barber = clean(body.barber,100);
+      if (!barber) throw new ApiError('Informe o nome do barbeiro titular.');
+      try {
+        transaction(() => {
+          updateShopProfile(db,shop.id,body);
+          db.prepare('UPDATE shops SET slug=? WHERE id=?').run(slug,shop.id);
+          const accountUpdated = db.prepare('UPDATE accounts SET email=? WHERE id=? AND email<>?').run(email,shop.owner,email);
+          if (accountUpdated.changes) db.prepare('DELETE FROM sessions WHERE account=?').run(shop.owner);
+          const primary = primaryBarber.get(shop.id);
+          if (!primary) throw new ApiError('Barbeiro titular não encontrado.', 409);
+          db.prepare('UPDATE team SET name=? WHERE id=? AND shop=?').run(barber,primary.id,shop.id);
+          writeResponsible(db,shop.id,responsible);
+          audit.run(shop.id,action,'',Date.now());
+        });
+      } catch (error) {
+        if (/UNIQUE constraint failed/.test(error.message)) throw new ApiError('Esse e-mail ou endereço público já está em uso.', 409);
+        throw error;
+      }
+      return send({ ok:true });
+    }
     if (action === 'access') {
       if (!accessStates.has(body.state)) throw new ApiError('Selecione um estado válido.');
       const reason = String(body.reason ?? '').trim().slice(0, 240);
@@ -85,8 +114,10 @@ export function createAdmin(db, { tokenHash, production, billing, photos }) {
       return send({ ok:true });
     }
     if (billingActions.has(action)) {
-      await billing.managePlatform(shop.id, action, body.plan);
-      audit.run(shop.id, action, action === 'plan' ? body.plan : '', Date.now());
+      await billing.managePlatform(shop.id, action, body);
+      const detail = action === 'plan' ? body.plan : action === 'adjust_renewal'
+        ? (body.reason === 'discount' ? 'Desconto' : 'Cancelamento') + ' · ' + body.date : '';
+      audit.run(shop.id, action, detail, Date.now());
       return send({ ok:true });
     }
     if (action === 'delete') {
@@ -133,6 +164,17 @@ export function createAdmin(db, { tokenHash, production, billing, photos }) {
       const url = new URL(request.url);
       if (get && action === 'shops') return shops(url);
       if (!get && action === 'shops') return change(await request.json());
+      if (get && action === 'profile') {
+        const shop = findShop.get(url.searchParams.get('shop') ?? '');
+        if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
+        return send({
+          name:shop.name, slug:shop.slug, phone:shop.phone, address:shop.address, description:shop.description,
+          opens:shop.opens, closes:shop.closes, created:shop.created, trialEndsAt:trialEndsAt(shop),
+          email:db.prepare('SELECT email FROM accounts WHERE id=?').get(shop.owner)?.email ?? '',
+          barber:primaryBarber.get(shop.id)?.name ?? '',
+          responsible:readResponsible(db,shop.id)
+        });
+      }
       if (get && action === 'billing') {
         const shop = findShop.get(url.searchParams.get('shop') ?? '');
         if (!shop) throw new ApiError('Barbearia não encontrada.', 404);

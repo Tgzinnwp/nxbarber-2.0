@@ -39,11 +39,14 @@ db.exec(await readFile(new URL('../drizzle/0001_accounts.sql',import.meta.url),'
 db.exec(await readFile(new URL('../drizzle/0002_billing.sql',import.meta.url),'utf8'));
 db.exec(await readFile(new URL('../drizzle/0003_shop_primary_barbers.sql',import.meta.url),'utf8'));
 db.exec(await readFile(new URL('../drizzle/0004_platform_admin.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0005_shop_responsibles.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0006_renewal_discounts.sql',import.meta.url),'utf8'));
 const auth = createAuth(db,{production:!local,localOwner});
 const billing = createBilling(db, {
   localOwner,
   key:process.env.STRIPE_API_KEY,
   webhookSecret:process.env.STRIPE_WEBHOOK_SECRET,
+  renewalDiscounts:process.env.NXBARBER_RENEWAL_DISCOUNTS === '1',
   prices:process.env.NXBARBER_STRIPE_PRICES ? JSON.parse(process.env.NXBARBER_STRIPE_PRICES) : undefined
 });
 const photos = {

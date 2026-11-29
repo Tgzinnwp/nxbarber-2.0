@@ -31,7 +31,7 @@ for (const [plan, cycles] of Object.entries(prices)) {
     test(`${plan} ${cycle}: prazo de 14 dias, e-mail e eventos de cobrança`, async () => {
       const db = new DatabaseSync(':memory:');
       try {
-        for (const name of ['0000_nxbarber', '0001_accounts', '0002_billing', '0003_shop_primary_barbers']) {
+        for (const name of ['0000_nxbarber', '0001_accounts', '0002_billing', '0003_shop_primary_barbers', '0005_shop_responsibles']) {
           db.exec(schema(name));
         }
         const email = 'barbeiro@example.test';
@@ -75,7 +75,10 @@ for (const [plan, cycles] of Object.entries(prices)) {
         const signup = await call('auth/register', { email:'Barbeiro@Example.test', password:'senha-local-ficticia' });
         assert.equal(signup.status, 201);
         cookie = signup.headers.get('set-cookie').split(';')[0];
-        assert.equal((await call('shop', { plan, cycle, name:'Barbearia teste', slug:'barbearia-teste', barber:'Barbeiro' })).status, 201);
+        assert.equal((await call('shop', {
+          plan, cycle, name:'Barbearia teste', slug:'barbearia-teste', barber:'Barbeiro',
+          fullName:'Responsável Fictício', cpf:'000.000.001-91'
+        })).status, 201);
         const initial = await (await call('dashboard')).json();
         assert.equal(initial.shop.plan, plan);
         assert.equal(initial.shop.cycle, cycle);
@@ -141,6 +144,7 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
     `);
     const primaryBarbersSchema = schema('0003_shop_primary_barbers');
     db.exec(primaryBarbersSchema);
+    db.exec(schema('0005_shop_responsibles'));
     db.exec(primaryBarbersSchema);
     assert.equal(db.prepare("SELECT barber FROM shop_primary_barbers WHERE shop='shop'").get().barber, 'titular');
     assert.equal(db.prepare("SELECT active FROM team WHERE id='colega'").get().active, 1);

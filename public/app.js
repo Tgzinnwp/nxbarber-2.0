@@ -1,4 +1,4 @@
-import { advanceGallery, api, ApiError, brand, cash, displayDate, field, formatSlug, html, icon, initDialogButtonPressFeedback, initSelectClickFeedback, initSelectOptionKeyboardFeedback, initSelectOutsideClickFeedback, loadingStatus, mins, modal, pendingButton, publicPath, renderNotification, select, time, toast, today } from './ui.js';
+import { advanceGallery, api, ApiError, brand, cash, displayDate, field, formatSlug, html, icon, initDialogButtonPressFeedback, initSelectClickFeedback, initSelectOptionKeyboardFeedback, initSelectOutsideClickFeedback, loadingStatus, mins, modal, pendingButton, publicPath, renderNotification, responsibleInputs, select, time, toast, today } from './ui.js';
 import { landing, plans, pricing } from './marketing.js';
 import { bookingConfirmation, bookingForm, bookingPage, demoData, initBookingSelectFeedback, localSlots, stepDay, syncBookingSubmit, updateSlots } from './booking.js';
 import { agendaSchedule, dashboard, dashboardError, editForm, financePeriod, tabExists } from './dashboard.js';
@@ -73,7 +73,8 @@ function account() {
     <p>${isSignup ? 'Configure seu espaço e ganhe uma página de agendamento para compartilhar com seus clientes.' : 'Entre na sua conta para acessar sua agenda, equipe e financeiro.'}</p>
     ${session.authenticated ? `<form id="signup-form">
       ${field('Nome da barbearia','name','text','','required maxlength="70" placeholder="Ex. Estúdio NX"')}
-      ${field('Seu nome','barber','text','','required maxlength="100" autocomplete="name"')}
+      ${field('Nome do barbeiro titular','barber','text','','required maxlength="100"')}
+      ${responsibleInputs()}
       ${field('Endereço da página','slug','text','','required pattern="[a-z0-9](?:[a-z0-9]|-){1,53}[a-z0-9]" placeholder="minha-barbearia"')}
       <small class="slug-preview">Seu link: /b/<span data-slug-preview>minha-barbearia</span></small>
       <div class="form-grid">${select('Plano','plan',plans.map(x=>[x.id,x.name]),selectedPlan.id)}${select('Período','cycle',[['monthly','Mensal'],['annual','Anual']],cycle)}</div>
@@ -445,10 +446,11 @@ document.addEventListener('submit', async (event) => {
     }
     let message, detail;
     if (form.id === 'settings-form') {
-      const {name,phone,address,description} = body;
-      const opens = mins(body.opens), closes = mins(body.closes);
+      const {name,phone,address,description,fullName,cpf} = body;
+      const opens = body.opens === undefined ? undefined : mins(body.opens);
+      const closes = body.closes === undefined ? undefined : mins(body.closes);
       if (opens + 15 > closes) throw new Error('O fechamento deve ser pelo menos 15 minutos após a abertura.');
-      await change('settings',{name,phone,address,description,opens,closes});
+      await change('settings',{name,phone,address,description,opens,closes,fullName,cpf});
       message = 'Configurações salvas.';
     } else {
       const type = form.dataset.kind;

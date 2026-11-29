@@ -1,4 +1,5 @@
 import { ApiError, send } from './responses.mjs';
+import { clean, required, integer, shopSlug, responsibleFields, readResponsible, writeResponsible, updateShopProfile } from './shop-profile.mjs';
 
 const plans = { starter: 1, profissional: 5, business: 15 };
 const planLimits = JSON.stringify(plans);
@@ -13,25 +14,12 @@ const now = () => {
   return hour * 60 + minute;
 };
 
-const clean = (value, limit = 100) => String(value ?? '').trim().slice(0, limit);
-const required = (value, label, limit) => {
-  const result = clean(value, limit);
-  if (!result) throw new ApiError('Preencha ' + label + '.');
-  return result;
-};
-const integer = (value, min, max) => {
-  if (value === '' || value == null || !Number.isInteger(Number(value)) || Number(value) < min || Number(value) > max) {
-    throw new ApiError('Confira os valores informados.');
-  }
-  return Number(value);
-};
 const validDay = (value) => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new ApiError('Informe uma data válida.');
   const date = new Date(value + 'T00:00:00Z');
   if (!Number.isFinite(+date) || date.toISOString().slice(0, 10) !== value) throw new ApiError('Informe uma data válida.');
   return value;
 };
-const key = (value) => clean(value, 90).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 55).replace(/-$/g, '');
 const uid = () => crypto.randomUUID();
 const first = (db, sql, ...params) => db.prepare(sql).get(...params);
 const all = (db, sql, ...params) => db.prepare(sql).all(...params);
@@ -98,11 +86,12 @@ async function createBooking(db, shop, body) {
 
 async function createShop(db, owner, body) {
   const name = required(body.name, 'o nome da barbearia', 70);
-  const slug = key(body.slug || name);
+  const slug = shopSlug(body.slug || name);
   if (slug.length < 3 || slug === 'estudio-nx') throw new ApiError('Escolha outro endereço para sua página.');
   const plan = Object.hasOwn(plans, body.plan) ? body.plan : 'profissional';
   const cycle = body.cycle === 'annual' ? 'annual' : 'monthly';
   const barber = required(body.barber, 'seu nome');
+  const responsible = responsibleFields(body);
   const id = uid();
   const barberId = uid();
   db.exec('BEGIN');
@@ -110,6 +99,7 @@ async function createShop(db, owner, body) {
     run(db, 'INSERT INTO shops (id,owner,name,slug,plan,cycle,created) VALUES (?,?,?,?,?,?,?)', id, owner, name, slug, plan, cycle, Date.now());
     run(db, 'INSERT INTO team (id,shop,name,title) VALUES (?,?,?,?)', barberId, id, barber, 'Barbeiro principal');
     run(db, 'INSERT INTO shop_primary_barbers (shop,barber) VALUES (?,?)', id, barberId);
+    writeResponsible(db, id, responsible);
     run(db, 'INSERT INTO services (id,shop,name,duration,price) VALUES (?,?,?,?,?)', uid(), id, 'Corte clássico', 30, 4500);
     db.exec('COMMIT');
   } catch (error) {
@@ -118,6 +108,21 @@ async function createShop(db, owner, body) {
     throw error;
   }
   return { id, slug };
+}
+
+function saveSettings(db, shop, body, allowed) {
+  const hasResponsible = Object.hasOwn(body, 'fullName') || Object.hasOwn(body, 'cpf');
+  if (!allowed && !hasResponsible) throw new ApiError('Assine um plano para continuar usando o painel.', 403);
+  const responsible = hasResponsible ? responsibleFields(body) : null;
+  db.exec('BEGIN');
+  try {
+    if (allowed) updateShopProfile(db, shop, body);
+    if (responsible) writeResponsible(db, shop, responsible);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 async function saveTeam(db, shop, body) {
@@ -224,13 +229,19 @@ export async function handleApi(request, env) {
       if (!shop) return send({ shop:null });
       const billing = env.billing.summary(shop);
       if (restriction) return send({ shop, billing:{ ...billing, allowed:false }, restriction });
-      return send(billing.allowed ? { ...await readShop(db, shop), billing } : { shop, billing });
+      const responsible = readResponsible(db, shop.id);
+      return send(billing.allowed ? { ...await readShop(db, shop), billing, responsible } : { shop, billing, responsible });
     }
     if (!get && area === 'shop' && !shop) return send(await createShop(db, user, await request.json()), 201);
     if (!shop) throw new ApiError('Cadastre sua barbearia primeiro.', 404);
     if (restriction) throw new ApiError('O acesso da barbearia está restrito pela administração.', 403);
     if (!get && area === 'billing') return await env.billing.start(shop, action, url.origin);
-    if (!env.billing.access(shop).allowed) throw new ApiError('Assine um plano para continuar usando o painel.', 403);
+    const allowed = env.billing.access(shop).allowed;
+    if (!get && area === 'settings' && !action) {
+      saveSettings(db,shop.id,await request.json(),allowed);
+      return send({ ok:true });
+    }
+    if (!allowed) throw new ApiError('Assine um plano para continuar usando o painel.', 403);
     if (get) throw new ApiError('Rota não encontrada.', 404);
     if (area === 'gallery' && action === 'upload') {
       await savePhoto(env, shop, request);
@@ -257,10 +268,6 @@ export async function handleApi(request, env) {
       const id = clean(body.id);
       const result = await run(db, 'DELETE FROM photos WHERE id=? AND shop=?', id, shop.id);
       if (result.changes) await env.photos.delete(id);
-    } else if (area === 'settings') {
-      const opens = integer(body.opens, 0, 1439);
-      const closes = integer(body.closes, opens + 15, 1439);
-      await run(db, 'UPDATE shops SET name=?,description=?,address=?,phone=?,opens=?,closes=? WHERE id=?', required(body.name, 'o nome', 70), clean(body.description, 280), clean(body.address, 150), clean(body.phone, 24), opens, closes, shop.id);
     } else throw new ApiError('Rota não encontrada.', 404);
     return send({ ok: true });
   } catch (error) {

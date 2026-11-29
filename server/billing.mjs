@@ -11,7 +11,7 @@ const terminal = new Set(['canceled', 'incomplete_expired']);
 const platformPlans = new Set(['starter', 'profissional', 'business']);
 const subscriptionEvents = new Set([
   'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
-  'customer.subscription.paused', 'customer.subscription.resumed', 'invoice.paid', 'invoice.payment_failed',
+  'customer.subscription.paused', 'customer.subscription.resumed', 'invoice.created', 'invoice.paid', 'invoice.payment_failed',
   'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed'
 ]);
 
@@ -19,7 +19,7 @@ export function trialEndsAt(shop) {
   return shop.created + 14 * day;
 }
 
-export function createBilling(db, { localOwner, key, webhookSecret, prices, request = fetch }) {
+export function createBilling(db, { localOwner, key, webhookSecret, prices, renewalDiscounts = false, request = fetch }) {
   const live = /^(sk|rk)_live_/.test(key ?? '');
   const catalog = prices ?? (live ? livePrices : {});
   const configured = Boolean(/^(sk|rk)_(live|test)_/.test(key ?? '') && webhookSecret?.startsWith('whsec_'));
@@ -205,8 +205,14 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
       subscription:sub ? {
         id:sub.id, status:sub.status, collectionPaused:Boolean(sub.pause_collection),
         cancelScheduled:Boolean(sub.cancel_at_period_end || sub.cancel_at),
+        currentPeriodEnd:sub.items?.data?.[0]?.current_period_end ?? sub.current_period_end ?? null,
+        cancelAt:sub.cancel_at ?? null,
+        canAdjustRenewal:sub.status === 'active' && !sub.schedule && !sub.pending_update && sub.items?.data?.length === 1,
         dashboardUrl:`https://dashboard.stripe.com/${live ? '' : 'test/'}subscriptions/${encodeURIComponent(sub.id)}`
       } : null,
+      canScheduleDiscount:renewalDiscounts,
+      renewal:sub && renewalDiscounts ? db.prepare('SELECT finalize_at AS finalizeAt,percent,applied_at AS appliedAt FROM renewal_discounts WHERE shop=? AND subscription=? AND finalize_at>?')
+        .get(shopId, sub.id, Math.floor(Date.now() / 1000)) ?? null : null,
       invoices:invoices.data.map(invoice => ({
         id:invoice.id, number:invoice.number, status:invoice.status,
         amount:invoice.total, currency:invoice.currency, created:invoice.created,
@@ -240,20 +246,92 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
     }
   }
 
-  async function managePlatform(shopId, action, plan) {
+  async function adjustRenewal(shopId, sub, { reason, date, percent }) {
+    const cycleEnd = sub.items?.data?.[0]?.current_period_end ?? sub.current_period_end;
+    if (sub.status !== 'active' || sub.pending_update || sub.items?.data?.length !== 1 || !Number.isSafeInteger(cycleEnd)) {
+      throw new ApiError('Ajuste a próxima cobrança de uma assinatura ativa com um único plano.', 409);
+    }
+    const calendarDay = new Date(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date + 'T15:00:00Z' : NaN);
+    if (!Number.isFinite(+calendarDay) || calendarDay.toISOString().slice(0,10) !== date || +calendarDay <= Date.now()) {
+      throw new ApiError('Informe uma data futura. O ajuste será feito às 12h de Brasília.');
+    }
+    const timestamp = +calendarDay / 1000;
+    const pending = db.prepare('SELECT * FROM renewal_discounts WHERE shop=? AND subscription=?').get(shopId,sub.id);
+    if (pending && pending.finalize_at > Date.now() / 1000) {
+      throw new ApiError('Já existe um ajuste pendente para a próxima cobrança.', 409);
+    }
+    if (reason === 'cancel') {
+      if (timestamp > cycleEnd) throw new ApiError('Escolha uma data anterior ou igual à próxima renovação.');
+      return { cancel_at:String(timestamp), 'metadata[nxbarber_cancel_at]':String(timestamp), proration_behavior:'none' };
+    }
+    if (reason !== 'discount') throw new ApiError('Selecione cancelamento ou desconto.');
+    if (!renewalDiscounts) throw new ApiError('Ative a integração de descontos e o evento invoice.created na Stripe.', 503);
+    if (sub.cancel_at || sub.cancel_at_period_end || sub.pause_collection) {
+      throw new ApiError('Retome a cobrança regular antes de programar um desconto.', 409);
+    }
+    const discount = Number(percent);
+    if (!(discount > 0 && discount <= 100) || !/^\d{1,3}(?:\.\d{1,2})?$/.test(String(percent))) {
+      throw new ApiError('Informe um desconto percentual maior que 0 e de até 100.');
+    }
+    const latest = new Date(cycleEnd * 1000);
+    latest.setUTCFullYear(latest.getUTCFullYear() + 5);
+    if (timestamp <= cycleEnd || +calendarDay >= +latest) {
+      throw new ApiError('Escolha uma data posterior à próxima renovação, dentro do prazo de cinco anos da Stripe.');
+    }
+    const coupon = await stripe('coupons',{
+      name:'Desconto na próxima renovação NxBarber', percent_off:String(discount), duration:'once', max_redemptions:'1'
+    });
+    db.prepare(`INSERT INTO renewal_discounts (shop,subscription,cycle_end,finalize_at,coupon,percent)
+      VALUES (?,?,?,?,?,?) ON CONFLICT(shop) DO UPDATE SET subscription=excluded.subscription,cycle_end=excluded.cycle_end,
+      finalize_at=excluded.finalize_at,coupon=excluded.coupon,percent=excluded.percent,invoice=NULL,applied_at=NULL`)
+      .run(shopId,sub.id,cycleEnd,timestamp,coupon.id,discount);
+  }
+
+  async function applyRenewalDiscount(entry, subscription, object) {
+    if (!renewalDiscounts || !entry || entry.subscription !== subscription || object.billing_reason !== 'subscription_cycle') return;
+    const adjustment = db.prepare('SELECT * FROM renewal_discounts WHERE shop=? AND subscription=?').get(entry.shop,subscription);
+    if (!adjustment || adjustment.applied_at || (adjustment.invoice && adjustment.invoice !== object.id)) return;
+    if (!adjustment.invoice && (!Number.isSafeInteger(object.created) ||
+      object.created < adjustment.cycle_end - 300 || object.created > adjustment.cycle_end + day / 1000)) return;
+    db.prepare('UPDATE renewal_discounts SET invoice=? WHERE shop=?').run(object.id,entry.shop);
+    const invoice = await stripe('invoices/' + encodeURIComponent(object.id));
+    const subscriptionId = invoice.parent?.subscription_details?.subscription ?? invoice.subscription;
+    if (invoice.customer !== entry.customer || invoice.livemode !== live || subscriptionId !== subscription) {
+      throw new ApiError('Não foi possível verificar a fatura da renovação.', 502);
+    }
+    const applied = invoice.metadata?.nxbarber_renewal_coupon === adjustment.coupon;
+    if (!applied) {
+      if (invoice.status !== 'draft' || adjustment.finalize_at <= Date.now() / 1000) {
+        throw new ApiError('O prazo para ajustar a fatura em rascunho terminou.', 409);
+      }
+      const fields = {
+        auto_advance:'true', automatically_finalizes_at:String(adjustment.finalize_at),
+        'metadata[nxbarber_renewal_coupon]':adjustment.coupon
+      };
+      const existing = invoice.discounts ?? [];
+      existing.forEach((value,index) => { fields[`discounts[${index}][discount]`] = typeof value === 'string' ? value : value.id; });
+      fields[`discounts[${existing.length}][coupon]`] = adjustment.coupon;
+      await stripe('invoices/' + encodeURIComponent(object.id),fields,'nxbarber-renewal-' + object.id + '-' + adjustment.coupon);
+    }
+    db.prepare('UPDATE renewal_discounts SET applied_at=? WHERE shop=?').run(Date.now(),entry.shop);
+  }
+
+  async function managePlatform(shopId, action, body) {
+    const { plan, cycle } = body;
     return serial(shopId, async () => {
       const shop = findShop.get(shopId);
       if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
       if (action === 'plan' && !platformPlans.has(plan)) throw new ApiError('Selecione um plano válido.');
+      if (action === 'plan' && cycle !== undefined && !['monthly','annual'].includes(cycle)) throw new ApiError('Selecione uma periodicidade válida.');
       const entry = read.get(shopId);
       if (entry?.customer) assertStripeConfigured();
       const sub = await platformSubscription(entry);
       if (action === 'plan' && (!sub || terminal.has(sub.status))) {
-        if (shop.plan === plan) return;
+        if (shop.plan === plan && (cycle ?? shop.cycle) === shop.cycle) return;
         await closeUnusedCheckout(entry);
         db.exec('BEGIN');
         try {
-          applyShopPlan(shop.id, plan, shop.cycle);
+          applyShopPlan(shop.id, plan, cycle ?? shop.cycle);
           db.prepare('UPDATE stripe_billing SET checkout=NULL, checkout_key=NULL, checkout_started=NULL WHERE shop=?').run(shop.id);
           db.exec('COMMIT');
         } catch (error) {
@@ -273,6 +351,7 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
         if (sub.status !== 'active' || items?.length !== 1 || !price || sub.pending_update) {
           throw new ApiError('A assinatura precisa estar ativa e associada ao catálogo do NxBarber.', 409);
         }
+        if (cycle && cycle !== current.cycle) throw new ApiError('Uma assinatura ativa só permite trocar o plano mantendo a periodicidade.', 409);
         if (item.price.id === price) return;
         fields = {
           'items[0][id]':item.id, 'items[0][price]':price, 'items[0][quantity]':String(item.quantity ?? 1),
@@ -289,10 +368,17 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
         fields = { cancel_at_period_end:'true' };
       } else if (action === 'undo_cancel') {
         if (sub.cancel_at && !sub.cancel_at_period_end) {
-          throw new ApiError('Gerencie a data personalizada de cancelamento diretamente na Stripe.', 409);
+          if (sub.metadata?.nxbarber_cancel_at !== String(sub.cancel_at)) {
+            throw new ApiError('Gerencie a data personalizada de cancelamento diretamente na Stripe.', 409);
+          }
+          fields = { cancel_at:'', 'metadata[nxbarber_cancel_at]':'', proration_behavior:'none' };
+        } else {
+          if (!sub.cancel_at_period_end) return;
+          fields = { cancel_at_period_end:'false' };
         }
-        if (!sub.cancel_at_period_end) return;
-        fields = { cancel_at_period_end:'false' };
+      } else if (action === 'adjust_renewal') {
+        fields = await adjustRenewal(shopId,sub,body);
+        if (!fields) return;
       } else throw new ApiError('Ação de cobrança não encontrada.', 404);
       const updated = await stripe(subscriptionPath(sub.id), { ...fields, 'expand[0]':'latest_invoice' });
       recordSubscription(entry, sub.id, updated);
@@ -335,7 +421,11 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
       const id = event.type.startsWith('customer.subscription.')
         ? object.id
         : object.parent?.subscription_details?.subscription ?? object.subscription;
-      await serial(entry.shop, () => syncSubscription(read.get(entry.shop), id));
+      if (event.type === 'invoice.created') {
+        if (id) await serial(entry.shop, () => applyRenewalDiscount(read.get(entry.shop), id, object));
+      } else {
+        await serial(entry.shop, () => syncSubscription(read.get(entry.shop), id));
+      }
       return send({ ok:true });
     }
   };
