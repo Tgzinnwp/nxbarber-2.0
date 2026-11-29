@@ -36,6 +36,7 @@ if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='shops'").get()) {
 }
 db.exec(await readFile(new URL('../drizzle/0001_accounts.sql',import.meta.url),'utf8'));
 db.exec(await readFile(new URL('../drizzle/0002_billing.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0003_shop_primary_barbers.sql',import.meta.url),'utf8'));
 const auth = createAuth(db,{production:!local,localOwner});
 const billing = createBilling(db, {
   localOwner,

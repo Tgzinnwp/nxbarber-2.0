@@ -100,10 +100,12 @@ async function createShop(db, owner, body) {
   const cycle = body.cycle === 'annual' ? 'annual' : 'monthly';
   const barber = required(body.barber, 'seu nome');
   const id = uid();
+  const barberId = uid();
   db.exec('BEGIN');
   try {
     run(db, 'INSERT INTO shops (id,owner,name,slug,plan,cycle,created) VALUES (?,?,?,?,?,?,?)', id, owner, name, slug, plan, cycle, Date.now());
-    run(db, 'INSERT INTO team (id,shop,name,title) VALUES (?,?,?,?)', uid(), id, barber, 'Barbeiro principal');
+    run(db, 'INSERT INTO team (id,shop,name,title) VALUES (?,?,?,?)', barberId, id, barber, 'Barbeiro principal');
+    run(db, 'INSERT INTO shop_primary_barbers (shop,barber) VALUES (?,?)', id, barberId);
     run(db, 'INSERT INTO services (id,shop,name,duration,price) VALUES (?,?,?,?,?)', uid(), id, 'Corte clássico', 30, 4500);
     db.exec('COMMIT');
   } catch (error) {
@@ -122,8 +124,9 @@ async function saveTeam(db, shop, body) {
     await run(db, 'UPDATE team SET name=?,title=?,commission=? WHERE id=? AND shop=?', name, title, commission, clean(body.id), shop.id);
     return;
   }
+  const plan = first(db, 'SELECT plan FROM shops WHERE id=?', shop.id).plan;
   const result = await run(db, 'INSERT INTO team (id,shop,name,title,commission) SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM team WHERE shop=? AND active=1) < ?',
-    uid(), shop.id, name, title, commission, shop.id, plans[shop.plan]);
+    uid(), shop.id, name, title, commission, shop.id, plans[plan]);
   if (!result.changes) throw new ApiError('O plano selecionado atingiu o limite de profissionais.', 409);
 }
 

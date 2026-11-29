@@ -13,14 +13,26 @@ const day = 86_400_000;
 const prices = Object.fromEntries(['starter', 'profissional', 'business'].map(plan => [
   plan, { monthly:'price_' + plan + '_monthly', annual:'price_' + plan + '_annual' }
 ]));
+const schema = name => readFileSync(new URL('../drizzle/' + name + '.sql', import.meta.url), 'utf8');
+
+function stripeEvent(type, valid = true) {
+  const body = JSON.stringify({ type, livemode:false, data:{ object:{
+    customer:'cus_fixture', id:'sub_fixture', parent:{ subscription_details:{ subscription:'sub_fixture' } }
+  } } });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const hash = createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');
+  return new Request(origin + '/api/stripe/webhook', {
+    method:'POST', body, headers:{ 'stripe-signature':`t=${timestamp},v1=${valid ? hash : '0'.repeat(64)}` }
+  });
+}
 
 for (const [plan, cycles] of Object.entries(prices)) {
   for (const [cycle, price] of Object.entries(cycles)) {
     test(`${plan} ${cycle}: prazo de 14 dias, e-mail e eventos de cobrança`, async () => {
       const db = new DatabaseSync(':memory:');
       try {
-        for (const name of ['0000_nxbarber', '0001_accounts', '0002_billing']) {
-          db.exec(readFileSync(new URL('../drizzle/' + name + '.sql', import.meta.url), 'utf8'));
+        for (const name of ['0000_nxbarber', '0001_accounts', '0002_billing', '0003_shop_primary_barbers']) {
+          db.exec(schema(name));
         }
         const email = 'barbeiro@example.test';
         const checkoutUrl = 'https://checkout.stripe.com/example';
@@ -84,16 +96,7 @@ for (const [plan, cycles] of Object.entries(prices)) {
         for (const result of checkouts) assert.equal((await result.json()).url, checkoutUrl);
         assert.equal(checkoutCalls, 1);
 
-        async function notify(type, valid = true) {
-          const body = JSON.stringify({ type, livemode:false, data:{ object:{
-            customer:'cus_fixture', id:'sub_fixture', parent:{ subscription_details:{ subscription:'sub_fixture' } }
-          } } });
-          const timestamp = Math.floor(Date.now() / 1000);
-          const hash = createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');
-          return handleApi(new Request(origin + '/api/stripe/webhook', {
-            method:'POST', body, headers:{ 'stripe-signature':`t=${timestamp},v1=${valid ? hash : '0'.repeat(64)}` }
-          }), env);
-        }
+        const notify = (type, valid) => handleApi(stripeEvent(type, valid), env);
         const access = async () => (await (await call('dashboard')).json()).billing.allowed;
         assert.equal((await notify('invoice.paid', false)).status, 400);
         assert.equal(await access(), false);
@@ -118,3 +121,56 @@ for (const [plan, cycles] of Object.entries(prices)) {
     });
   }
 }
+
+test('downgrade para Starter mantém o titular e preserva equipe e agendamentos', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    for (const name of ['0000_nxbarber', '0001_accounts', '0002_billing']) db.exec(schema(name));
+    db.exec(`
+      INSERT INTO shops (id,owner,name,slug,plan,cycle,created) VALUES
+        ('shop','owner','Barbearia teste','barbearia-teste','profissional','monthly',0),
+        ('other','other-owner','Outra barbearia','outra-barbearia','profissional','monthly',0);
+      INSERT INTO team (id,shop,name,title,active) VALUES
+        ('titular','shop','Zeca','Proprietário',0),
+        ('colega','shop','Ana','Barbeiro principal',1),
+        ('outro','other','Outro barbeiro','Barbeiro principal',1);
+      INSERT INTO services (id,shop,name,duration,price) VALUES ('corte','shop','Corte',30,4500);
+      INSERT INTO bookings (id,shop,barber,service,name,day,start,end,price,commission) VALUES
+        ('reserva','shop','colega','corte','Cliente','2030-01-01',540,570,4500,0);
+      INSERT INTO stripe_billing (shop,customer,subscription,status) VALUES ('shop','cus_fixture','sub_fixture','active');
+    `);
+    const primaryBarbersSchema = schema('0003_shop_primary_barbers');
+    db.exec(primaryBarbersSchema);
+    db.exec(primaryBarbersSchema);
+    assert.equal(db.prepare("SELECT barber FROM shop_primary_barbers WHERE shop='shop'").get().barber, 'titular');
+    assert.equal(db.prepare("SELECT active FROM team WHERE id='colega'").get().active, 1);
+
+    let plan = 'starter';
+    const billing = createBilling(db, {
+      key:'rk_test_fixture', webhookSecret:secret, prices,
+      request:async () => Response.json({
+        customer:'cus_fixture', livemode:false, status:'active',
+        items:{ data:[{ price:{ id:prices[plan].monthly } }] }
+      })
+    });
+    const env = { db, billing, auth:{ owner:() => 'owner' } };
+    const call = path => handleApi(new Request(origin + '/api/' + path), env);
+    for (let delivery = 0; delivery < 2; delivery++) {
+      assert.equal((await handleApi(stripeEvent('customer.subscription.updated'), env)).status, 200);
+      const dashboard = await (await call('dashboard')).json();
+      assert.equal(dashboard.shop.plan, 'starter');
+      assert.deepEqual(dashboard.team.map(({ id, active }) => [id, active]), [['titular',1],['colega',0]]);
+      assert.equal(dashboard.bookings[0].barber, 'colega');
+      assert.equal(dashboard.bookings[0].status, 'scheduled');
+      const publicShop = await (await call('public/barbearia-teste')).json();
+      assert.deepEqual(publicShop.team.map(({ id }) => id), ['titular']);
+      assert.equal((await call('public/barbearia-teste/slots?barber=colega&service=corte&day=2030-01-01')).status, 400);
+    }
+    assert.equal(db.prepare("SELECT active FROM team WHERE id='outro'").get().active, 1);
+    plan = 'profissional';
+    assert.equal((await handleApi(stripeEvent('customer.subscription.updated'), env)).status, 200);
+    assert.equal(db.prepare("SELECT active FROM team WHERE id='colega'").get().active, 0);
+  } finally {
+    db.close();
+  }
+});

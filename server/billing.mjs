@@ -98,6 +98,12 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
       db.prepare('UPDATE stripe_billing SET subscription=?, status=? WHERE shop=?').run(id, status, entry.shop);
       if (status === 'active') {
         db.prepare('UPDATE shops SET plan=?, cycle=? WHERE id=?').run(plan, cycle, entry.shop);
+        if (plan === 'starter') {
+          db.prepare(`UPDATE team SET active = (team.id = titular.barber)
+            FROM shop_primary_barbers AS titular
+            WHERE team.shop = ? AND titular.shop = team.shop
+              AND team.active <> (team.id = titular.barber)`).run(entry.shop);
+        }
       }
       db.exec('COMMIT');
     } catch (error) {
