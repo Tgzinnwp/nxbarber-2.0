@@ -149,12 +149,16 @@ function simulateChange(endpoint, body) {
   } else if (area === 'team' || area === 'service') {
     const rows = area === 'team' ? data.team : data.services;
     const row = rows.find(x=>x.id===body.id);
+    if (action === 'reactivate' && !row) throw new ApiError('Profissional não encontrado.',404);
+    const addsActiveBarber = area === 'team' && (!row || (action === 'reactivate' && !row.active));
+    if (addsActiveBarber && rows.filter(x=>x.active).length >= 5) throw new ApiError('O plano selecionado atingiu o limite de profissionais.',409);
     if (action === 'archive' && row) {
       if (area === 'team' && rows.filter(x=>x.active).length < 2) throw new Error('Mantenha pelo menos um profissional ativo.');
       row.active = 0;
+    } else if (action === 'reactivate') {
+      row.active = 1;
     } else if (row) Object.assign(row,body);
     else {
-      if (area === 'team' && rows.filter(x=>x.active).length >= 5) throw new ApiError('O plano selecionado atingiu o limite de profissionais.',409);
       rows.push({...body,id:crypto.randomUUID(),active:1});
     }
   } else if (area === 'finance') data.ledger.push({...body,id:crypto.randomUUID()});
@@ -301,6 +305,7 @@ document.addEventListener('click', async (event) => {
   if (dataset.confirmBooking) confirm('Concluir atendimento','O valor do serviço entrará no financeiro e a comissão será contabilizada.','booking/status',{id:dataset.confirmBooking,status:'completed'},'Atendimento concluído.','Concluir');
   if (dataset.cancelBooking) confirm('Cancelar agendamento','Este horário voltará a ficar disponível para novas reservas.','booking/status',{id:dataset.cancelBooking,status:'cancelled'},'Agendamento cancelado.','Cancelar agendamento','close');
   if (dataset.archive) confirm('Arquivar cadastro','O cadastro deixa de aparecer em novos agendamentos. O histórico fica disponível no painel.',dataset.archive+'/archive',{id:dataset.id},'Cadastro arquivado.','Arquivar','archive');
+  if (dataset.reactivateTeam) confirm('Reativar profissional','O profissional voltará a receber agendamentos pela página pública.','team/reactivate',{id:dataset.reactivateTeam},'Profissional reativado.','Reativar','check');
   if (dataset.removePhoto) confirm('Remover foto','A imagem será removida da página de agendamento.','gallery/delete',{id:dataset.removePhoto},'Foto removida.','Remover foto','trash');
   if ('bookAgain' in dataset) {
     const section = target.closest('#agendar');

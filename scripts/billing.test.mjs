@@ -154,7 +154,10 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
       })
     });
     const env = { db, billing, auth:{ owner:() => 'owner' } };
-    const call = path => handleApi(new Request(origin + '/api/' + path), env);
+    const call = (path, body) => handleApi(new Request(origin + '/api/' + path, {
+      method:body === undefined ? 'GET' : 'POST', headers:{ origin },
+      body:body === undefined ? undefined : JSON.stringify(body)
+    }), env);
     for (let delivery = 0; delivery < 2; delivery++) {
       assert.equal((await handleApi(stripeEvent('customer.subscription.updated'), env)).status, 200);
       const dashboard = await (await call('dashboard')).json();
@@ -166,10 +169,33 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
       assert.deepEqual(publicShop.team.map(({ id }) => id), ['titular']);
       assert.equal((await call('public/barbearia-teste/slots?barber=colega&service=corte&day=2030-01-01')).status, 400);
     }
+    assert.equal((await call('team/reactivate', { id:'colega' })).status, 403);
     assert.equal(db.prepare("SELECT active FROM team WHERE id='outro'").get().active, 1);
     plan = 'profissional';
     assert.equal((await handleApi(stripeEvent('customer.subscription.updated'), env)).status, 200);
     assert.equal(db.prepare("SELECT active FROM team WHERE id='colega'").get().active, 0);
+    assert.equal((await call('team/reactivate', { id:'outro' })).status, 404);
+    assert.equal((await call('team/reactivate', { id:'colega' })).status, 200);
+    const restored = await (await call('dashboard')).json();
+    assert.equal(restored.bookings[0].id, 'reserva');
+    assert.equal(restored.bookings[0].barber, 'colega');
+    assert.equal(restored.bookings[0].status, 'scheduled');
+    const publicShop = await (await call('public/barbearia-teste')).json();
+    assert.deepEqual(publicShop.team.map(({ id }) => id).sort(), ['colega','titular']);
+    const { slots } = await (await call('public/barbearia-teste/slots?barber=colega&service=corte&day=2030-01-01')).json();
+    assert.ok(slots.includes(570));
+    assert.ok(!slots.includes(540));
+
+    for (const name of ['Beto','Duda']) {
+      assert.equal((await call('team/save', { name, commission:30 })).status, 200);
+    }
+    db.exec(`INSERT INTO team (id,shop,name,active) VALUES ('rui','shop','Rui',0), ('lia','shop','Lia',0)`);
+    const attempts = await Promise.all(['rui','lia'].map(id => call('team/reactivate', { id })));
+    assert.deepEqual(attempts.map(response => response.status).sort(), [200,409]);
+    const fullTeam = await (await call('dashboard')).json();
+    assert.equal(fullTeam.team.filter(barber => barber.active).length, 5);
+    assert.equal((await call('team/save', { name:'Excedente', commission:30 })).status, 409);
+    assert.equal((await call('team/reactivate', { id:'colega' })).status, 200);
   } finally {
     db.close();
   }

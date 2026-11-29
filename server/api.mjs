@@ -1,6 +1,10 @@
 import { ApiError, send } from './responses.mjs';
 
 const plans = { starter: 1, profissional: 5, business: 15 };
+const planLimits = JSON.stringify(plans);
+const teamHasCapacity = `(SELECT count(*) FROM team WHERE shop=? AND active=1) <
+  (SELECT json_extract(?, '$.' || plan) FROM shops WHERE id=?)`;
+const teamLimitError = () => new ApiError('O plano selecionado atingiu o limite de profissionais.', 409);
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
 const timeFormat = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const today = () => dateFormat.format();
@@ -124,10 +128,24 @@ async function saveTeam(db, shop, body) {
     await run(db, 'UPDATE team SET name=?,title=?,commission=? WHERE id=? AND shop=?', name, title, commission, clean(body.id), shop.id);
     return;
   }
-  const plan = first(db, 'SELECT plan FROM shops WHERE id=?', shop.id).plan;
-  const result = await run(db, 'INSERT INTO team (id,shop,name,title,commission) SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM team WHERE shop=? AND active=1) < ?',
-    uid(), shop.id, name, title, commission, shop.id, plans[plan]);
-  if (!result.changes) throw new ApiError('O plano selecionado atingiu o limite de profissionais.', 409);
+  const result = await run(db, `INSERT INTO team (id,shop,name,title,commission) SELECT ?,?,?,?,? WHERE ${teamHasCapacity}`,
+    uid(), shop.id, name, title, commission, shop.id, planLimits, shop.id);
+  if (!result.changes) throw teamLimitError();
+}
+
+function reactivateTeam(db, shopId, body) {
+  const id = clean(body.id);
+  const result = run(db, `UPDATE team SET active=1
+    WHERE id=? AND shop=? AND active=0
+      AND (SELECT plan FROM shops WHERE id=?) <> 'starter'
+      AND ${teamHasCapacity}`, id, shopId, shopId, shopId, planLimits, shopId);
+  if (result.changes) return;
+  const barber = first(db, 'SELECT active FROM team WHERE id=? AND shop=?', id, shopId);
+  if (!barber) throw new ApiError('Profissional não encontrado.', 404);
+  if (first(db, 'SELECT plan FROM shops WHERE id=?', shopId).plan === 'starter') {
+    throw new ApiError('A reativação está disponível a partir do plano Profissional.', 403);
+  }
+  if (!barber.active) throw teamLimitError();
 }
 
 async function saveService(db, shop, body) {
@@ -216,6 +234,7 @@ export async function handleApi(request, env) {
     }
     const body = await request.json();
     if (area === 'team' && action === 'save') await saveTeam(db, shop, body);
+    else if (area === 'team' && action === 'reactivate') reactivateTeam(db, shop.id, body);
     else if (area === 'service' && action === 'save') await saveService(db, shop, body);
     else if (area === 'service' && action === 'archive') await run(db, 'UPDATE services SET active=0 WHERE id=? AND shop=?', clean(body.id), shop.id);
     else if (area === 'team' && action === 'archive') {

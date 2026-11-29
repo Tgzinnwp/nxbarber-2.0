@@ -124,13 +124,18 @@ function records(data, type) {
   const team = type === 'team';
   const rows = team ? data.team : data.services;
   const plan = plans.find(x => x.id === data.shop.plan)?.name ?? 'Profissional';
+  const canReactivate = team && data.shop.plan !== 'starter';
   const add = action(team ? 'Adicionar profissional' : 'Adicionar serviço', type, 'plus', 'btn-outline');
   return heading(team ? 'Equipe' : 'Serviços', team ? `Profissionais e comissões · ${plan}` : 'Preços e duração dos serviços.', add) +
     `<section class="panel-card table-card records-panel">${rows.length ? `<div class="table-wrap"><table>
       <thead><tr><th>${team ? 'Profissional' : 'Serviço'}</th><th>${team ? 'Função' : 'Duração'}</th><th>${team ? 'Comissão' : 'Preço'}</th><th>Situação</th><th><span class="sr-only">Ações</span></th></tr></thead>
       <tbody>${rows.map(x=>`<tr><td><div class="table-person"><span class="avatar">${team ? html(initials(x.name)) : icon('scissors',15)}</span><strong>${html(x.name)}</strong></div></td>
         <td>${team ? html(x.title) : x.duration + ' min'}</td><td class="${team ? 'commission-cell' : 'price-cell'}">${team ? x.commission + '%' : cash(x.price)}</td>
-        <td>${status(x.active ? 'active' : 'archived')}</td><td><div class="row-actions"><button class="icon-btn" title="Editar" aria-label="Editar ${html(x.name)}" data-edit="${type}" data-id="${html(x.id)}">${icon('edit',16)}</button>${x.active ? `<button class="icon-btn" title="Arquivar" aria-label="Arquivar ${html(x.name)}" data-archive="${type}" data-id="${html(x.id)}">${icon('trash',16)}</button>` : ''}</div></td></tr>`).join('')}</tbody>
+        <td>${status(x.active ? 'active' : 'archived')}</td><td><div class="row-actions">
+        <button class="icon-btn" title="Editar" aria-label="Editar ${html(x.name)}" data-edit="${type}" data-id="${html(x.id)}">${icon('edit',16)}</button>
+        ${x.active ? `<button class="icon-btn" title="Arquivar" aria-label="Arquivar ${html(x.name)}" data-archive="${type}" data-id="${html(x.id)}">${icon('trash',16)}</button>`
+          : canReactivate ? `<button class="btn btn-outline" type="button" data-reactivate-team="${html(x.id)}" aria-label="Reativar ${html(x.name)}">${icon('check',16)} Reativar</button>` : ''}
+        </div></td></tr>`).join('')}</tbody>
       </table></div>` : empty(team ? 'users' : 'scissors',team ? 'Nenhum profissional cadastrado' : 'Nenhum serviço cadastrado',team ? 'Adicione um profissional para começar.' : 'Adicione um serviço para receber reservas.')}</section>`;
 }
 
