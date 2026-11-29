@@ -192,6 +192,7 @@ export async function handleApi(request, env) {
     if (!get && request.method !== 'POST') throw new ApiError('Método não permitido.', 405);
     if (!get && area === 'stripe' && action === 'webhook' && sub === undefined) return await env.billing.webhook(request);
     if (!get && request.headers.get('origin') !== url.origin) throw new ApiError('Origem inválida.', 403);
+    if (area === 'admin' && env.admin && sub === undefined) return await env.admin.handle(request, action);
     if (area === 'auth' && !get) return await env.auth.handle(request, action);
     if (area === 'session' && get) return send({ authenticated: Boolean(env.auth.owner(request)), local:env.local });
     if (area === 'photo' && get) {
@@ -202,7 +203,7 @@ export async function handleApi(request, env) {
     }
     if (area === 'public' && action) {
       const shop = await getShop(db, action);
-      const { allowed } = env.billing.access(shop);
+      const allowed = !env.admin?.restriction(shop.id) && env.billing.access(shop).allowed;
       if (get && !sub) {
         const { created, ...profile } = shop;
         return send({ ...await readShop(db, profile, true), bookingAvailable:allowed });
@@ -218,13 +219,16 @@ export async function handleApi(request, env) {
     const user = env.auth.owner(request);
     if (!user) throw new ApiError('Entre na sua conta.', 401);
     const shop = await first(db, 'SELECT * FROM shops WHERE owner=?', user);
+    const restriction = shop && env.admin?.restriction(shop.id);
     if (get && area === 'dashboard') {
       if (!shop) return send({ shop:null });
       const billing = env.billing.summary(shop);
+      if (restriction) return send({ shop, billing:{ ...billing, allowed:false }, restriction });
       return send(billing.allowed ? { ...await readShop(db, shop), billing } : { shop, billing });
     }
     if (!get && area === 'shop' && !shop) return send(await createShop(db, user, await request.json()), 201);
     if (!shop) throw new ApiError('Cadastre sua barbearia primeiro.', 404);
+    if (restriction) throw new ApiError('O acesso da barbearia está restrito pela administração.', 403);
     if (!get && area === 'billing') return await env.billing.start(shop, action, url.origin);
     if (!env.billing.access(shop).allowed) throw new ApiError('Assine um plano para continuar usando o painel.', 403);
     if (get) throw new ApiError('Rota não encontrada.', 404);

@@ -246,7 +246,10 @@ function navButtons(tabs, selected, compact = false) {
 export function dashboard(data, state, demo, local) {
   if (data.billing?.allowed === false) {
     return `<main class="workspace-main dashboard-state"><div>
-      ${billingCard(data, state.confirming)}
+      ${data.restriction ? `<section class="panel-card plan-summary">
+        <h2>${data.restriction.state === 'paused' ? 'Barbearia pausada' : 'Barbearia suspensa'}</h2>
+        ${notification('Acesso restrito pela administração.','warning',data.restriction.reason)}
+      </section>` : billingCard(data, state.confirming)}
       <div class="account-links"><a class="text-link" href="/painel?aba=configuracoes">Atualizar status</a>
       <button class="text-link" type="button" data-signout>Sair</button></div>
     </div></main>`;

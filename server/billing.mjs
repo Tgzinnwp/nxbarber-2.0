@@ -8,6 +8,7 @@ const livePrices = {
   business: { monthly:'price_1UekShD2dkHN8n8Z57Rf7mtI', annual:'price_1Uf19yD2dkHN8n8ZyfaC3dPt' }
 };
 const terminal = new Set(['canceled', 'incomplete_expired']);
+const platformPlans = new Set(['starter', 'profissional', 'business']);
 const subscriptionEvents = new Set([
   'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
   'customer.subscription.paused', 'customer.subscription.resumed', 'invoice.paid', 'invoice.payment_failed',
@@ -25,6 +26,7 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
   const queues = new Map();
   const read = db.prepare('SELECT * FROM stripe_billing WHERE shop=?');
   const account = db.prepare('SELECT email FROM accounts WHERE id=?');
+  const findShop = db.prepare('SELECT id,plan,cycle FROM shops WHERE id=?');
 
   function access(shop, now = Date.now()) {
     const status = read.get(shop.id)?.status;
@@ -77,34 +79,43 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
 
   const subscriptionPath = id => 'subscriptions/' + encodeURIComponent(id);
 
+  function applyShopPlan(shopId, plan, cycle) {
+    db.prepare('UPDATE shops SET plan=?, cycle=? WHERE id=?').run(plan, cycle, shopId);
+    if (plan === 'starter') {
+      db.prepare(`UPDATE team SET active = (team.id = titular.barber)
+        FROM shop_primary_barbers AS titular
+        WHERE team.shop = ? AND titular.shop = team.shop
+          AND team.active <> (team.id = titular.barber)`).run(shopId);
+    }
+  }
+
+  function planForPrice(price) {
+    const plan = Object.keys(catalog).find(name => Object.values(catalog[name]).includes(price));
+    if (plan) return { plan, cycle:catalog[plan].annual === price ? 'annual' : 'monthly' };
+  }
+
   async function syncSubscription(entry, id) {
-    if (!id) return;
+    if (!entry || !id) return;
     // A previous subscription can still deliver events after a new Checkout starts.
     if (entry.subscription && entry.subscription !== id && !terminal.has(entry.status)) return;
     const sub = await stripe(subscriptionPath(id) + '?expand%5B%5D=latest_invoice');
+    recordSubscription(entry, id, sub);
+  }
+
+  function recordSubscription(entry, id, sub) {
     if (sub.customer !== entry.customer || sub.livemode !== live) return;
     const item = sub.items?.data;
     if (item?.length !== 1) return;
-    const price = item[0].price?.id;
-    const plan = Object.keys(catalog).find(name => Object.values(catalog[name]).includes(price));
-    if (!plan) return;
+    const selection = planForPrice(item[0].price?.id);
+    if (!selection) return;
     if (entry.subscription && entry.subscription !== id && terminal.has(sub.status)) return;
-    const cycle = catalog[plan].annual === price ? 'annual' : 'monthly';
     const invoice = sub.latest_invoice;
     const pendingFirstPayment = invoice?.billing_reason === 'subscription_create' && invoice.status !== 'paid';
     const status = sub.status === 'active' && pendingFirstPayment ? 'incomplete' : sub.status;
     db.exec('BEGIN');
     try {
       db.prepare('UPDATE stripe_billing SET subscription=?, status=? WHERE shop=?').run(id, status, entry.shop);
-      if (status === 'active') {
-        db.prepare('UPDATE shops SET plan=?, cycle=? WHERE id=?').run(plan, cycle, entry.shop);
-        if (plan === 'starter') {
-          db.prepare(`UPDATE team SET active = (team.id = titular.barber)
-            FROM shop_primary_barbers AS titular
-            WHERE team.shop = ? AND titular.shop = team.shop
-              AND team.active <> (team.id = titular.barber)`).run(entry.shop);
-        }
-      }
+      if (status === 'active') applyShopPlan(entry.shop, selection.plan, selection.cycle);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -112,7 +123,9 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
     }
   }
 
-  async function checkout(shop, origin) {
+  async function checkout(shopId, origin) {
+    const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(shopId);
+    if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
     if (access(shop).remaining) throw new ApiError('A assinatura fica disponível ao fim do teste gratuito.', 409);
     const price = catalog[shop.plan]?.[shop.cycle];
     const email = account.get(shop.owner)?.email;
@@ -167,12 +180,139 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, requ
     return session.url;
   }
 
+  function assertStripeConfigured() {
+    if (!configured || localOwner) throw new ApiError('A cobrança está indisponível neste ambiente.', 503);
+  }
+
+  async function platformSubscription(entry) {
+    if (!entry?.subscription) return null;
+    const sub = await stripe(subscriptionPath(entry.subscription));
+    if (sub.id !== entry.subscription || sub.customer !== entry.customer || sub.livemode !== live) {
+      throw new ApiError('Não foi possível verificar o vínculo da assinatura.', 409);
+    }
+    return sub;
+  }
+
+  async function platformDetails(shopId) {
+    const entry = read.get(shopId);
+    if (!entry?.customer) return { subscription:null, invoices:[] };
+    assertStripeConfigured();
+    const [sub, invoices] = await Promise.all([
+      platformSubscription(entry),
+      stripe('invoices?' + new URLSearchParams({customer:entry.customer,limit:'10'}))
+    ]);
+    return {
+      subscription:sub ? {
+        id:sub.id, status:sub.status, collectionPaused:Boolean(sub.pause_collection),
+        cancelScheduled:Boolean(sub.cancel_at_period_end || sub.cancel_at),
+        dashboardUrl:`https://dashboard.stripe.com/${live ? '' : 'test/'}subscriptions/${encodeURIComponent(sub.id)}`
+      } : null,
+      invoices:invoices.data.map(invoice => ({
+        id:invoice.id, number:invoice.number, status:invoice.status,
+        amount:invoice.total, currency:invoice.currency, created:invoice.created,
+        dashboardUrl:`https://dashboard.stripe.com/${live ? '' : 'test/'}invoices/${encodeURIComponent(invoice.id)}`
+      }))
+    };
+  }
+
+  async function closeUnusedCheckout(entry) {
+    if (!entry?.customer) return;
+    assertStripeConfigured();
+    async function verifyNoActiveSubscriptions() {
+      const subs = await stripe('subscriptions?' + new URLSearchParams({customer:entry.customer,status:'all',limit:'100'}));
+      if (subs.has_more || subs.data.some(sub => !terminal.has(sub.status))) {
+        throw new ApiError('Encerre as assinaturas da barbearia na Stripe antes de continuar.', 409);
+      }
+    }
+    await verifyNoActiveSubscriptions();
+    const sessions = 'checkout/sessions/' + encodeURIComponent(entry.checkout);
+    if (entry.checkout) {
+      const checkout = await stripe(sessions);
+      if (checkout.customer !== entry.customer || checkout.livemode !== live) {
+        throw new ApiError('Não foi possível verificar o vínculo do Checkout.', 409);
+      }
+      if (checkout.status === 'open') {
+        await stripe(sessions + '/expire', {});
+        await verifyNoActiveSubscriptions();
+      } else if (checkout.status === 'complete') {
+        await verifyNoActiveSubscriptions();
+      }
+    }
+  }
+
+  async function managePlatform(shopId, action, plan) {
+    return serial(shopId, async () => {
+      const shop = findShop.get(shopId);
+      if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
+      if (action === 'plan' && !platformPlans.has(plan)) throw new ApiError('Selecione um plano válido.');
+      const entry = read.get(shopId);
+      if (entry?.customer) assertStripeConfigured();
+      const sub = await platformSubscription(entry);
+      if (action === 'plan' && (!sub || terminal.has(sub.status))) {
+        if (shop.plan === plan) return;
+        await closeUnusedCheckout(entry);
+        db.exec('BEGIN');
+        try {
+          applyShopPlan(shop.id, plan, shop.cycle);
+          db.prepare('UPDATE stripe_billing SET checkout=NULL, checkout_key=NULL, checkout_started=NULL WHERE shop=?').run(shop.id);
+          db.exec('COMMIT');
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+        return;
+      }
+      if (!sub || terminal.has(sub.status)) throw new ApiError('A barbearia não tem uma assinatura em andamento.', 409);
+      if (sub.schedule) throw new ApiError('Gerencie esta assinatura com calendário diretamente na Stripe.', 409);
+      let fields;
+      if (action === 'plan') {
+        const items = sub.items?.data;
+        const item = items?.[0];
+        const current = planForPrice(item?.price?.id);
+        const price = current && catalog[plan]?.[current.cycle];
+        if (sub.status !== 'active' || items?.length !== 1 || !price || sub.pending_update) {
+          throw new ApiError('A assinatura precisa estar ativa e associada ao catálogo do NxBarber.', 409);
+        }
+        if (item.price.id === price) return;
+        fields = {
+          'items[0][id]':item.id, 'items[0][price]':price, 'items[0][quantity]':String(item.quantity ?? 1),
+          proration_behavior:'none'
+        };
+      } else if (action === 'pause_collection') {
+        if (sub.pause_collection) return;
+        fields = { 'pause_collection[behavior]':'void' };
+      } else if (action === 'resume_collection') {
+        if (!sub.pause_collection) return;
+        fields = { pause_collection:'' };
+      } else if (action === 'schedule_cancel') {
+        if (sub.cancel_at_period_end || sub.cancel_at) return;
+        fields = { cancel_at_period_end:'true' };
+      } else if (action === 'undo_cancel') {
+        if (sub.cancel_at && !sub.cancel_at_period_end) {
+          throw new ApiError('Gerencie a data personalizada de cancelamento diretamente na Stripe.', 409);
+        }
+        if (!sub.cancel_at_period_end) return;
+        fields = { cancel_at_period_end:'false' };
+      } else throw new ApiError('Ação de cobrança não encontrada.', 404);
+      const updated = await stripe(subscriptionPath(sub.id), { ...fields, 'expand[0]':'latest_invoice' });
+      recordSubscription(entry, sub.id, updated);
+    });
+  }
+
+  async function removePlatformShop(shopId, remove) {
+    return serial(shopId, async () => {
+      if (!findShop.get(shopId)) throw new ApiError('Barbearia não encontrada.', 404);
+      await closeUnusedCheckout(read.get(shopId));
+      remove();
+    });
+  }
+
   return {
-    access, summary,
+    access, summary, platformDetails, managePlatform, removePlatformShop,
 
     async start(shop, action, origin) {
       if (!configured || localOwner) throw new ApiError('A cobrança está indisponível neste ambiente.', 503);
-      if (action === 'checkout') return send({ url:await serial(shop.id, () => checkout(shop, origin)) });
+      if (action === 'checkout') return send({ url:await serial(shop.id, () => checkout(shop.id, origin)) });
       if (action === 'portal') return send({ url:await portal(shop, origin) });
       throw new ApiError('Rota não encontrada.', 404);
     },

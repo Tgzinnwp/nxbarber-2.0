@@ -43,3 +43,21 @@ O cadastro da barbearia inicia 14 dias de acesso sem cartão nos planos Starter,
 5. Execute **Publicar na Discloud** na branch `producao`. No Workbench, confira o status HTTP `2xx` de uma entrega ao endpoint. Valide o Checkout e o Portal do Cliente ponta a ponta em um sandbox da Stripe antes de cobrar clientes. Em sandbox, use uma chave `rk_test_…`, o segredo do destino de teste e `NXBARBER_STRIPE_PRICES` com um JSON que mapeie `starter`, `profissional` e `business` para objetos com IDs `monthly` e `annual` da sandbox. [Ambientes de teste da Stripe](https://docs.stripe.com/sandboxes).
 
 Execute `node --test scripts/billing.test.mjs` para verificar os seis pares de plano e periodicidade, incluindo a expiração do teste e a sincronização com eventos simulados da Stripe. Para testar o cadastro e o login em uma instância local com credenciais de sandbox, use `node --env-file-if-exists=.env server/index.mjs --dev --accounts`.
+
+## Área administrativa
+
+A rota `/administracao` usa uma sessão própria e exige uma chave do dono do NxBarber. Gere a chave e o hash em um terminal privado:
+
+```sh
+node --input-type=module -e "import {randomBytes,createHash} from 'node:crypto'; const key=randomBytes(32).toString('hex'); console.log('Chave administrativa: '+key); console.log('NXBARBER_ADMIN_TOKEN_HASH='+createHash('sha256').update(key).digest('hex'))"
+```
+
+Guarde a chave administrativa em um gerenciador de senhas. Em produção, acrescente apenas a linha `NXBARBER_ADMIN_TOKEN_HASH=…` ao secret `NXBARBER_ENV_FILE`, mantendo as demais linhas, e execute a Action **Publicar na Discloud**. Acesse `/administracao` e entre com a chave original. Trocar o hash invalida as sessões existentes. Para testar localmente, acrescente o hash ao `.env` e use o comando de execução com `--dev --accounts`.
+
+O painel atualiza a lista de barbearias a cada cinco segundos e registra as ações no histórico administrativo. Pausar ou suspender uma barbearia bloqueia o painel e novas reservas. O controle de cobrança é separado e oferece consulta a faturas, pausa e retomada de cobranças futuras, além de cancelamento ao fim do ciclo ou sua reversão. A troca de plano mantém a periodicidade e aplica o novo preço no próximo ciclo.
+
+Para executar ações de cobrança a partir do painel, a chave restrita da Stripe precisa de **Subscriptions: Write** e **Invoices: Read**. O restante das permissões da integração permanece conforme a seção de cobrança. [Permissões das chaves da Stripe](https://docs.stripe.com/keys#limit-access).
+
+A exclusão permanente exige confirmar o endereço da barbearia e encerrar suas assinaturas pendentes na Stripe. Ela remove os cadastros e arquivos da barbearia no NxBarber. A conta de login do proprietário e o histórico financeiro mantido pela Stripe são preservados.
+
+Execute `node --test scripts/billing.test.mjs scripts/admin.test.mjs` para verificar permissões, cobrança, restrições de acesso e exclusão com dados de teste.

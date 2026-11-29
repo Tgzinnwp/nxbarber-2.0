@@ -29,8 +29,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Validar a cobrança
-        run: node --test scripts/billing.test.mjs
+      - name: Validar cobrança e administração
+        run: node --test scripts/billing.test.mjs scripts/admin.test.mjs
       - name: Validar configuração de produção
         if: github.event_name == 'workflow_dispatch'
         id: config

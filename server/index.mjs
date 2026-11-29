@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { createSite, mimeTypes } from './site.mjs';
 import { createAuth } from './auth.mjs';
+import { createAdmin } from './admin.mjs';
 import { createBilling } from './billing.mjs';
 import { ApiError, send } from './responses.mjs';
 
@@ -37,6 +38,7 @@ if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='shops'").get()) {
 db.exec(await readFile(new URL('../drizzle/0001_accounts.sql',import.meta.url),'utf8'));
 db.exec(await readFile(new URL('../drizzle/0002_billing.sql',import.meta.url),'utf8'));
 db.exec(await readFile(new URL('../drizzle/0003_shop_primary_barbers.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0004_platform_admin.sql',import.meta.url),'utf8'));
 const auth = createAuth(db,{production:!local,localOwner});
 const billing = createBilling(db, {
   localOwner,
@@ -57,6 +59,10 @@ const photos = {
   },
   async delete(key) { await unlink(join(uploads,key)).catch(error=>{ if (error.code !== 'ENOENT') throw error; }); }
 };
+const admin = createAdmin(db,{tokenHash:process.env.NXBARBER_ADMIN_TOKEN_HASH,production:!local,billing,photos});
+const cleanupAdminPhotos = () => void admin.cleanPhotos().catch(error => console.error('Limpeza de fotos pendentes:',error.message));
+cleanupAdminPhotos();
+setInterval(cleanupAdminPhotos, 5 * 60 * 1000).unref();
 const publicRoot = resolve('public');
 const site = createSite(async (path)=>{
   const file = resolve(publicRoot,'.' + path);
@@ -95,7 +101,7 @@ const server = createServer(async (req,res)=>{
         }));
         options.duplex = 'half';
       }
-      response = await site.fetch(new Request(url,options),{db,photos,auth,billing,local});
+      response = await site.fetch(new Request(url,options),{db,photos,auth,billing,admin,local});
     }
     res.writeHead(response.status,Object.fromEntries(response.headers));
     if (response.body) await pipeline(Readable.fromWeb(response.body),res);

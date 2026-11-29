@@ -22,6 +22,9 @@ if (!/^(?:sk|rk)_live_[A-Za-z0-9]+$/.test(env.STRIPE_API_KEY ?? '')) {
 if (!/^whsec_[A-Za-z0-9]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '')) {
   fail('STRIPE_WEBHOOK_SECRET precisa ser o segredo do webhook de produção.');
 }
+if (env.NXBARBER_ADMIN_TOKEN_HASH && !/^[a-f0-9]{64}$/.test(env.NXBARBER_ADMIN_TOKEN_HASH)) {
+  fail('NXBARBER_ADMIN_TOKEN_HASH precisa ser um hash SHA-256 hexadecimal de 64 caracteres.');
+}
 const port = env.NXBARBER_PORT || env.PORT;
 if (port && port !== '8080') {
   fail('Use a porta 8080 na Discloud.');
