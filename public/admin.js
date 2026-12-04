@@ -64,7 +64,7 @@ function panel() {
       </div>
       <p class="admin-status" data-status>Carregando barbearias…</p>
       <p role="alert" data-load-error></p>
-      <section class="panel-card admin-table"><div class="table-wrap" data-list></div></section>
+      <section class="panel-card admin-table" data-list></section>
       <div class="admin-pagination" data-pages hidden>
         <button type="button" class="btn btn-outline" data-page="-1">Anterior</button>
         <span></span><button type="button" class="btn btn-outline" data-page="1">Próxima</button>
@@ -78,15 +78,17 @@ function list(data) {
   page = data.page;
   pages = data.pages;
   root.querySelector('[data-status]').textContent = `${data.total} barbearia${data.total === 1 ? '' : 's'} · Atualização automática a cada 5 segundos`;
-  const markup = shops.length ? `<table><thead>
-    <tr><th>Barbearia</th><th>Plano</th><th>Acesso</th><th>Assinatura</th><th>Equipe</th><th><span class="sr-only">Ações</span></th></tr></thead>
-    <tbody>${shops.map(shop => `<tr>
-      <td><strong>${escape(shop.name)}</strong><small>${escape(shop.email ?? shop.slug)}</small></td>
-      <td>${escape(plans[shop.plan])}<small>${shop.cycle === 'annual' ? 'Anual' : 'Mensal'}</small></td>
-      <td><span class="admin-state" data-state="${escape(shop.state)}">${escape(states[shop.state])}</span></td>
-      <td>${escape(billingStatuses[shop.billingStatus] ?? 'Sem assinatura')}</td>
-      <td>${shop.barbers}</td>
-      <td><button class="btn btn-outline" type="button" data-shop="${escape(shop.id)}" aria-label="Gerenciar ${escape(shop.name)}">Gerenciar</button></td>
+  const columns = ['Barbearia', 'Plano', 'Acesso', 'Assinatura', 'Equipe', 'Ações'];
+  const mobileLabel = index => `<span class="admin-mobile-label" aria-hidden="true">${columns[index]}</span>`;
+  const markup = shops.length ? `<table role="table" aria-label="Barbearias cadastradas"><thead role="rowgroup">
+    <tr role="row">${columns.map(label => `<th scope="col" role="columnheader">${label}</th>`).join('')}</tr></thead>
+    <tbody role="rowgroup">${shops.map(shop => `<tr role="row">
+      <td role="cell" class="admin-shop-identity"><strong>${escape(shop.name)}</strong><small>${escape(shop.email ?? shop.slug)}</small></td>
+      <td role="cell">${mobileLabel(1)}${escape(plans[shop.plan])}<small>${shop.cycle === 'annual' ? 'Anual' : 'Mensal'}</small></td>
+      <td role="cell">${mobileLabel(2)}<span class="admin-state" data-state="${escape(shop.state)}">${escape(states[shop.state])}</span></td>
+      <td role="cell">${mobileLabel(3)}${escape(billingStatuses[shop.billingStatus] ?? 'Sem assinatura')}</td>
+      <td role="cell">${mobileLabel(4)}${shop.barbers}</td>
+      <td role="cell" class="admin-shop-action"><button class="btn btn-outline" type="button" data-shop="${escape(shop.id)}" aria-label="Gerenciar ${escape(shop.name)}">Gerenciar</button></td>
     </tr>`).join('')}</tbody></table>` : '<p class="panel-card">Nenhuma barbearia encontrada.</p>';
   root.querySelector('[data-list]').innerHTML = markup;
   const pagination = root.querySelector('[data-pages]');

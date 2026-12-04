@@ -46,12 +46,14 @@ export function localSlots(data, barber, serviceId, day) {
   return slots;
 }
 
-export function bookingFields(data, day = today(), dateField = field('Data','day','date',day,`required min="${today()}"`)) {
+export function bookingFields(data, day = today(), dateField) {
+  const max = data.bookingMaxDay ? ` max="${html(data.bookingMaxDay)}"` : '';
+  const date = dateField ?? field('Data','day','date',day,`required min="${today()}"${max}`);
   const teams = data.team.filter(x => x.active !== 0);
   const services = data.services.filter(x => x.active !== 0);
   return `<div class="form-grid">${select('Serviço', 'service', [['','Selecione'], ...services.map(x => [x.id, x.name + ' · ' + cash(x.price)])])}
     ${select('Profissional', 'barber', [['','Selecione'], ...teams.map(x => [x.id, x.name])])}
-    ${dateField}
+    ${date}
     ${select('Horário', 'start', [['','Preencha acima']])}
     ${field('Nome','name','text','','required autocomplete="name" maxlength="100"')}
     ${field('Telefone com DDD','phone','tel','','required autocomplete="tel" maxlength="24" placeholder="(00) 00000-0000"')}</div><p class="form-error" role="alert"></p>`;
@@ -136,7 +138,8 @@ export async function updateSlots(form, data, demo) {
   start.innerHTML = '<option value="">Buscando…</option>';
   syncBookingSubmit(form);
   try {
-    const slots = demo ? localSlots(data, barber.value, service.value, day.value) : (await api('public/' + encodeURIComponent(data.shop.slug) + '/slots?' + query)).slots;
+    const path = form.dataset.kind === 'booking' ? 'booking/slots' : 'public/' + encodeURIComponent(data.shop.slug) + '/slots';
+    const slots = demo ? localSlots(data, barber.value, service.value, day.value) : (await api(path + '?' + query)).slots;
     if (slotRequests.get(form) !== request) return;
     start.innerHTML = `<option value="">${slots.length ? 'Selecione' : 'Sem horários'}</option>` + slots.map(x => `<option value="${x}" ${String(x) === selected ? 'selected' : ''}>${time(x)}</option>`).join('');
     start.disabled = !slots.length;
@@ -157,20 +160,21 @@ export async function updateSlots(form, data, demo) {
   }
 }
 
-export function bookingForm(data) {
+export function bookingForm(data, demoOnly = false) {
   const { services, team } = data;
   return `<div class="panel-card-heading"><h2>Reserve seu horário</h2>${icon('calendar',22)}</div>
+      ${demoOnly ? '<p class="form-hint">Agendamento de exemplo. Use dados fictícios.</p>' : ''}
       ${data.bookingAvailable !== false && services.length && team.length
-      ? `<form id="public-booking" data-slots>${bookingFields(data)}<button class="btn btn-primary btn-large" type="submit">Confirmar reserva</button></form>`
+      ? `<form id="public-booking" data-slots>${bookingFields(data)}<button class="btn btn-primary btn-large" type="submit">${demoOnly ? 'Simular reserva' : 'Confirmar reserva'}</button></form>`
       : empty('calendar','Agenda indisponível','Tente mais tarde.')}`;
 }
 
-export function bookingPage(data, demo) {
+export function bookingPage(data, demo, demoOnly = false) {
   const { shop, services, team, photos } = data;
   return `<header class="site-header"><div class="frame header-inner">${brand()}<div class="header-actions">${demo ? '<a class="header-login" href="/demo">Painel demo</a>' : ''}<a class="btn btn-primary" href="#agendar">Agendar</a></div></div></header>
   <main class="public-main"><section class="public-hero"><div class="frame public-hero-inner"><div class="eyebrow"><span></span> ${demo ? 'Demonstração' : 'Agendamento online'}</div><h1>${html(shop.name)}</h1>${shop.description ? `<p>${html(shop.description)}</p>` : ''}<div class="public-meta">${shop.address ? `<span>${icon('pin',18)} ${html(shop.address)}</span>` : ''}<span>${icon('clock',18)} ${time(shop.opens)} às ${time(shop.closes)}</span>${shop.phone ? `<a href="tel:${html(shop.phone.replace(/[^+\d]/g,''))}">${icon('phone',18)} ${html(shop.phone)}</a>` : ''}</div></div></section>
   <div class="frame public-layout">
-    <section class="panel-card public-form-card" id="agendar" data-scroll-reveal>${bookingForm(data)}</section>
+    <section class="panel-card public-form-card" id="agendar" data-scroll-reveal>${bookingForm(data,demoOnly)}</section>
     <div class="public-info"><section class="panel-card" data-scroll-reveal><div class="panel-card-heading"><h2>Serviços</h2>${icon('scissors',21)}</div>${services.length ? services.map(s=>`<div class="service-row"><div><strong>${html(s.name)}</strong><small>${s.duration} min</small></div><strong>${cash(s.price)}</strong></div>`).join('') : '<p>Nenhum serviço cadastrado.</p>'}</section>
     <section class="panel-card" data-scroll-reveal><div class="panel-card-heading"><h2>Equipe</h2>${icon('users',21)}</div>${team.length ? team.map(t=>`<div class="service-row"><div><strong>${html(t.name)}</strong><small>${html(t.title)}</small></div></div>`).join('') : '<p>Nenhum profissional cadastrado.</p>'}</section></div>
   </div>

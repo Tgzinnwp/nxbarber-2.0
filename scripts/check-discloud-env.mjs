@@ -12,6 +12,10 @@ if (!DISCLOUD_TOKEN?.trim()) fail('Configure o secret DISCLOUD_TOKEN no GitHub.'
 if (!NXBARBER_ENV_FILE?.trim()) fail('Configure o secret NXBARBER_ENV_FILE no GitHub.');
 
 const env = parseEnv(NXBARBER_ENV_FILE);
+const database = URL.parse(env.DATABASE_URL || env.SUPABASE_DB_URL || env.POSTGRES_URL || '');
+if (!database || !['postgres:', 'postgresql:'].includes(database.protocol)) {
+  fail('Configure DATABASE_URL com a conexão PostgreSQL no NXBARBER_ENV_FILE.');
+}
 const origin = URL.parse(env.NXBARBER_PUBLIC_URL ?? '');
 if (origin?.protocol !== 'https:' || ![origin.origin, origin.origin + '/'].includes(env.NXBARBER_PUBLIC_URL)) {
   fail('NXBARBER_PUBLIC_URL precisa ser a origem HTTPS do NxBarber.');

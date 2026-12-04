@@ -6,7 +6,7 @@ export const plans = [
   { id:'business', name:'Business', month:11990, year:119900, features:['Até 15 profissionais','Tudo do Profissional'] }
 ];
 
-export function pricing(cycle = 'monthly') {
+export function pricing(cycle = 'monthly', demoOnly = false) {
   const annual = cycle === 'annual';
   return `<div class="billing-toggle" data-scroll-reveal aria-label="Período de cobrança">
     <button type="button" class="${!annual ? 'selected' : ''}" aria-pressed="${!annual}" data-billing="monthly">Mensal</button>
@@ -15,7 +15,7 @@ export function pricing(cycle = 'monthly') {
   <div class="plan-grid">${plans.map((plan, index) => `<article class="plan ${plan.id === 'profissional' ? 'featured beam' : ''}" data-scroll-reveal="${index}">
     <div class="plan-top"><h3>${plan.name}</h3>${plan.id === 'profissional' ? '<span class="plan-pill">Recomendado</span>' : ''}</div>
     <div class="plan-price"><strong>${cash(annual ? plan.year : plan.month)}</strong><span>/ ${annual ? 'ano' : 'mês'}</span></div>
-    <a class="btn ${plan.id === 'profissional' ? 'btn-primary' : 'btn-outline'}" href="/cadastro?plano=${plan.id}&ciclo=${cycle}">Testar ${plan.name}</a>
+    ${demoOnly ? '' : `<a class="btn ${plan.id === 'profissional' ? 'btn-primary' : 'btn-outline'}" href="/cadastro?plano=${plan.id}&ciclo=${cycle}">Testar ${plan.name}</a>`}
     <ul>${plan.features.map(feature => `<li>${icon('check',16)}${feature}</li>`).join('')}</ul>
   </article>`).join('')}</div>`;
 }
@@ -63,7 +63,7 @@ function preview() {
   </div>`;
 }
 
-export function landing(nexus) {
+export function landing(nexus, demoOnly = false) {
   return `<header class="site-header landing-header"><a href="/" class="landing-wordmark">Nx<span class="accent">Barber</span></a></header>
   <main>
     <section class="hero" aria-labelledby="hero-heading">
@@ -72,8 +72,10 @@ export function landing(nexus) {
         <div class="hero-copy"><div class="eyebrow"><span></span> Gestão para barbearias</div>
           <h1 id="hero-heading"><span>Corte afiado.</span> <em>Gestão em dia.</em></h1>
           <p>Agenda online, equipe e caixa num só painel.</p>
-          <div class="hero-actions"><a class="btn btn-primary btn-large" href="/cadastro">Testar grátis</a><a class="btn btn-outline btn-large" href="/demo">${icon('play',17)} Ver o painel</a></div>
-          <div class="hero-note">${icon('check',15)} 14 dias grátis <span></span> Sem cartão</div>
+          <div class="hero-actions">${demoOnly
+            ? `<a class="btn btn-primary btn-large" href="/demo">${icon('play',17)} Explorar demonstração</a><a class="btn btn-outline btn-large" href="/b/estudio-nx#agendar">Simular agendamento</a>`
+            : `<a class="btn btn-primary btn-large" href="/cadastro">Testar grátis</a><a class="btn btn-outline btn-large" href="/demo">${icon('play',17)} Ver o painel</a>`}</div>
+          <div class="hero-note">${icon('check',15)} ${demoOnly ? 'Dados fictícios <span></span> Sem cadastro' : '14 dias grátis <span></span> Sem cartão'}</div>
         </div>
       </div>
     </section>
@@ -95,12 +97,12 @@ export function landing(nexus) {
     </div></section>
     <section class="section frame pricing-section" id="planos">
       <div class="section-heading centered"><div class="eyebrow" data-scroll-reveal><span></span> Planos</div><h2>Do solo <em>à equipe.</em></h2></div>
-      <div id="pricing-content">${pricing()}</div>
+      <div id="pricing-content">${pricing('monthly',demoOnly)}</div>
     </section>
     <section class="faq-section frame" id="duvidas"><div class="section-heading"><h2>Dúvidas <em>rápidas.</em></h2></div><div class="faq-list">${faq.map(([question,answer]) => `<details data-scroll-reveal><summary>${question}${icon('plus',18)}</summary><p>${answer}</p></details>`).join('')}</div></section>
   </main>
   <footer class="site-footer"><div class="frame">
-    <div class="footer-glass" data-scroll-reveal>${brand()}<div class="footer-links"><a href="#recursos">Recursos</a><a href="#planos">Planos</a><a href="/painel">Acessar painel</a></div><a class="btn btn-outline" href="/cadastro">Testar grátis</a></div>
+    <div class="footer-glass" data-scroll-reveal>${brand()}<div class="footer-links"><a href="#recursos">Recursos</a><a href="#planos">Planos</a>${demoOnly ? '<a href="/b/estudio-nx">Agendamento de exemplo</a>' : '<a href="/painel">Acessar painel</a>'}</div>${demoOnly ? '<a class="btn btn-outline" href="/demo">Abrir painel demo</a>' : '<a class="btn btn-outline" href="/cadastro">Testar grátis</a>'}</div>
     <div class="footer-wordmark" aria-hidden="true">NxBarber</div>
     <div class="footer-base" data-scroll-reveal><span>© ${new Date().getFullYear()} NxBarber</span><a href="${html(nexus)}" target="_blank" rel="noopener noreferrer">Criado por <strong>Nexus Systems</strong> ${icon('external',15)}</a></div>
   </div></footer>`;

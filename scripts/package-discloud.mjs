@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
+const demoOnly = process.argv.includes('--demo');
 const config = await readFile(join(projectRoot, 'discloud.config'), 'utf8');
 const subdomain = config.match(/^ID=([a-z0-9]+(?:-[a-z0-9]+)*)\r?$/m)?.[1];
 if (!subdomain) throw new Error('Defina ID no discloud.config com o identificador do subdomínio.');
@@ -19,13 +20,21 @@ async function collect(relative) {
     let body = await readFile(absolute);
     if (relative === 'package.json') {
       const manifest = JSON.parse(body);
-      manifest.scripts = {start:manifest.scripts.start};
+      manifest.scripts = {start:demoOnly ? 'node server/demo.mjs' : manifest.scripts.start};
+      delete manifest.devDependencies;
+      if (demoOnly) delete manifest.dependencies;
       body = Buffer.from(JSON.stringify(manifest,null,2) + '\n');
+    } else if (demoOnly && relative === 'discloud.config') {
+      body = Buffer.from(config.replace(/^NAME=.*$/m,'NAME=NxBarber Demo')
+        .replace(/^ID=.*$/m,'ID=nxbarber').replace(/^MAIN=.*$/m,'MAIN=server/demo.mjs'));
+    } else if (demoOnly && relative === 'public/index.html') {
+      body = Buffer.from(body.toString('utf8').replace('<html lang="pt-BR">','<html lang="pt-BR" data-demo-only>'));
     }
     files.push({ name:relative, body, modified:metadata.mtime });
   }
 }
-for (const entry of ['public','server','drizzle','package.json','discloud.config']) await collect(entry);
+const serverFiles = demoOnly ? ['server/demo.mjs','server/site.mjs'] : ['server','drizzle'];
+for (const entry of ['public',...serverFiles,'package.json',...(demoOnly ? [] : ['package-lock.json']),'discloud.config']) await collect(entry);
 
 const entries = [];
 const directory = [];
@@ -64,7 +73,7 @@ end.writeUInt16LE(files.length,10);
 end.writeUInt32LE(centralDirectory.length,12);
 end.writeUInt32LE(offset,16);
 const releases = join(projectRoot,'releases');
-const output = join(releases,'nxbarber-discloud.zip');
+const output = join(releases,demoOnly ? 'nxbarber-demo-discloud.zip' : 'nxbarber-discloud.zip');
 await mkdir(releases,{recursive:true});
 await writeFile(output,Buffer.concat([...entries,centralDirectory,end]));
 console.log('ZIP gerado: ' + output);

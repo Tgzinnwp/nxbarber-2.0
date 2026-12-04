@@ -7,6 +7,7 @@ import { revealOnScroll } from './scroll-reveal.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
+const demoOnly = document.documentElement.hasAttribute('data-demo-only');
 const url = new URL(location.href);
 const state = { tab: url.searchParams.get('aba'), day:today(), month:today().slice(0,7), barber:'', confirming:url.searchParams.get('assinatura') === 'confirmar' };
 if (!tabExists(state.tab)) state.tab = 'inicio';
@@ -61,16 +62,15 @@ function account() {
   const cycle = url.searchParams.get('ciclo') === 'annual' ? 'annual' : 'monthly';
   const credentials = `<form id="auth-form" data-auth="${isSignup ? 'register' : 'login'}">
     ${field('E-mail','email','email','','required autocomplete="username" maxlength="254"')}
-    ${field('Senha','password','password','',isSignup ? 'required autocomplete="new-password" minlength="12" maxlength="128"' : 'required autocomplete="current-password" maxlength="128"')}
-    ${isSignup ? '<p class="form-hint">Use pelo menos 12 caracteres.</p>' : ''}
-    <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary btn-large">${isSignup ? 'Criar conta' : 'Entrar'}</button>
+    ${isSignup ? '' : field('Senha','password','password','','required autocomplete="current-password" maxlength="128"')}
+    <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary btn-large">${isSignup ? 'Enviar link de confirmação' : 'Entrar'}</button>
   </form>
   <a class="text-link back-home" href="${isSignup ? '/painel' + html(url.search) : '/cadastro'}">${isSignup ? 'Já tenho conta' : 'Criar conta'}</a>`;
   return `<main class="account-layout"><div class="account-image" aria-hidden="true"></div><div class="account-card">
     ${brand()}
     <div class="eyebrow"><span></span> ${isSignup ? 'Primeiros passos' : 'Área do barbeiro'}</div>
     <h1>${isSignup ? 'Cadastre sua barbearia.' : 'Acesse seu painel.'}</h1>
-    <p>${isSignup ? 'Configure seu espaço e ganhe uma página de agendamento para compartilhar com seus clientes.' : 'Entre na sua conta para acessar sua agenda, equipe e financeiro.'}</p>
+    <p>${isSignup && !session.authenticated ? 'Confirme seu e-mail para definir uma senha e cadastrar sua barbearia.' : isSignup ? 'Configure seu espaço e ganhe uma página de agendamento para compartilhar com seus clientes.' : 'Entre na sua conta para acessar sua agenda, equipe e financeiro.'}</p>
     ${session.authenticated ? `<form id="signup-form">
       ${field('Nome da barbearia','name','text','','required maxlength="70" placeholder="Ex. Estúdio NX"')}
       ${field('Nome do barbeiro titular','barber','text','','required maxlength="100"')}
@@ -85,15 +85,30 @@ function account() {
   </div></main>`;
 }
 
+function confirmationPage() {
+  const hasToken = /^[a-f0-9]{64}$/.test(url.hash.slice(1));
+  return `<main class="account-layout"><div class="account-image" aria-hidden="true"></div><div class="account-card">
+    ${brand()}<h1>Confirme seu e-mail.</h1>
+    ${hasToken ? `<p>Defina uma senha de pelo menos 12 caracteres para ativar sua conta.</p>
+      <form id="auth-form" data-auth="confirm-email">
+        ${field('Senha','password','password','','required autocomplete="new-password" minlength="12" maxlength="128"')}
+        <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary btn-large">Confirmar e continuar</button>
+      </form>` : '<p>Abra o link recebido por e-mail ou solicite um novo.</p>'}
+    <a class="text-link back-home" href="/cadastro">Solicitar outro link</a>
+  </div></main>`;
+}
+
 async function boot() {
   if (view === '/') {
-    renderPublicPage(landing(nexusDefault));
+    renderPublicPage(landing(nexusDefault,demoOnly));
     return;
   }
-  if (demo) {
+  if (view === '/confirmar-email') {
+    root.innerHTML = confirmationPage();
+  } else if (demo) {
     data = demoData();
     if (view === '/demo') renderDashboard(true);
-    else renderPublicPage(bookingPage(data,true));
+    else renderPublicPage(bookingPage(data,true,demoOnly));
   } else if (view === '/painel' || view === '/cadastro') {
     if (inDashboard) root.innerHTML = `<main class="dashboard-state dashboard-loading"><div class="panel-card">${loadingStatus('Carregando painel…')}</div></main>`;
     session = await api('session');
@@ -223,7 +238,7 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (dataset.billing) {
-    document.querySelector('#pricing-content').innerHTML = pricing(dataset.billing);
+    document.querySelector('#pricing-content').innerHTML = pricing(dataset.billing,demoOnly);
     document.querySelector('[data-billing="' + dataset.billing + '"]').focus();
   }
   const cover = target.closest('[data-gallery]');
@@ -310,7 +325,7 @@ document.addEventListener('click', async (event) => {
   if (dataset.removePhoto) confirm('Remover foto','A imagem será removida da página de agendamento.','gallery/delete',{id:dataset.removePhoto},'Foto removida.','Remover foto','trash');
   if ('bookAgain' in dataset) {
     const section = target.closest('#agendar');
-    section.innerHTML = bookingForm(data);
+    section.innerHTML = bookingForm(data,demoOnly);
     const form = section.querySelector('#public-booking');
     void updateSlots(form,data,demo);
     form.elements.service.focus({preventScroll:true});
@@ -428,7 +443,18 @@ document.addEventListener('submit', async (event) => {
       return;
     }
     if (form.id === 'auth-form') {
-      await api('auth/' + form.dataset.auth,body);
+      const action = form.dataset.auth;
+      if (action === 'register') {
+        const result = await api('auth/register',{ email:body.email, plan:url.searchParams.get('plano'), cycle:url.searchParams.get('ciclo') });
+        renderNotification(info,result.message,'success');
+        return;
+      }
+      if (action === 'confirm-email') {
+        const { plan, cycle } = await api('auth/confirm-email',{ token:url.hash.slice(1), password:body.password });
+        location.replace('/cadastro?' + new URLSearchParams({ plano:plan, ciclo:cycle }));
+        return;
+      }
+      await api('auth/login',body);
       location.reload();
       return;
     }

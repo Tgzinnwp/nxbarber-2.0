@@ -29,6 +29,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - run: npm ci
       - name: Validar cobrança e administração
         run: node --test scripts/billing.test.mjs scripts/admin.test.mjs
       - name: Validar configuração de produção
@@ -53,6 +54,7 @@ jobs:
           glob: |
             discloud.config
             package.json
+            package-lock.json
             server/**
             drizzle/**
             public/**

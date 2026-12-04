@@ -1,7 +1,7 @@
 .admin-page { min-height: 100vh; background: var(--deep); }
 .admin-header { border-bottom: 1px solid var(--line); }
 .admin-header .frame { min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.admin-main { display: grid; gap: 22px; padding-block: clamp(30px, 6vw, 70px); }
+.admin-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; padding-block: clamp(30px, 6vw, 70px); }
 .admin-main h1, .admin-login h1 { margin: 0; }
 .admin-login { width: min(100% - 32px, 420px); margin: 12vh auto; display: grid; gap: 20px; }
 .admin-login form, .admin-detail form { display: grid; gap: 12px; }
@@ -10,8 +10,12 @@
 .admin-toolbar .field { flex: 1; max-width: 420px; }
 .admin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .admin-status { margin: 0; color: var(--muted); }
-.admin-table { padding: 0; overflow: hidden; }
-.admin-table table { min-width: 680px; }
+.admin-table { padding: 0; }
+.admin-table table { table-layout: fixed; white-space: normal; overflow-wrap: anywhere; }
+.admin-table th:first-child { width: 28%; }
+.admin-table th:nth-last-child(2) { width: 76px; }
+.admin-table th:last-child { width: 112px; }
+.admin-mobile-label { display: none; }
 .admin-table small, .admin-audit small { display: block; color: var(--muted); }
 .admin-table td:last-child { text-align: right; }
 .admin-table .btn, .admin-pagination .btn { min-height: 38px; padding: 7px 12px; }
@@ -19,8 +23,10 @@
 .admin-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #82b89a; }
 .admin-state[data-state="paused"]::before { background: var(--accent); }
 .admin-state[data-state="suspended"]::before { background: #ec8989; }
-.admin-dialog { width: min(100% - 28px, 650px); max-height: 88vh; overflow: auto; }
-.admin-detail { display: grid; gap: 18px; }
+.admin-dialog { width: min(100% - 28px, 650px); max-height: 88dvh; overflow-y: auto; overflow-wrap: anywhere; }
+.admin-dialog .dialog-head .icon-btn { flex: none; }
+.admin-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.admin-detail form { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .admin-detail section { border-top: 1px solid var(--line); padding-top: 14px; }
 .admin-detail h3 { margin: 0 0 10px; }
 .admin-detail form .btn { justify-self: start; }
@@ -30,8 +36,32 @@
 .admin-invoices li, .admin-audit li { padding: 9px 0; border-top: 1px solid var(--line); }
 .admin-invoices li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 .admin-danger .btn { border-color: #985b5b; }
+@media (max-width: 740px) {
+  .admin-table table, .admin-table tbody { display: block; }
+  .admin-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .admin-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 14px;
+    padding: 16px;
+  }
+  .admin-table tbody tr + tr { border-top: 1px solid var(--line); }
+  .admin-table td { min-width: 0; padding: 0; border: 0; text-align: left; }
+  .admin-table .admin-shop-identity, .admin-table .admin-shop-action { grid-column: 1 / -1; }
+  .admin-table .btn { width: 100%; min-height: 44px; }
+  .admin-mobile-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: .75rem; }
+}
 @media (max-width: 600px) {
   .admin-header .brand { gap: 6px; }
-  .admin-header .btn { min-height: 39px; padding-inline: 11px; }
-  .admin-toolbar .field { flex-basis: 100%; }
+  .admin-header .btn { min-height: 44px; padding-inline: 11px; }
+  .admin-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .admin-toolbar .field { max-width: none; }
+  .admin-toolbar .btn, .admin-pagination .btn { min-height: 44px; }
+  .admin-dialog { padding: 16px; }
+  .admin-dialog .form-grid, .admin-detail .admin-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-detail form .btn { width: 100%; min-height: 44px; }
+  .admin-dialog .field :is(input, select, textarea), .admin-toolbar input, .admin-login input { font-size: 1rem; }
 }
