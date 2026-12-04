@@ -1,9 +1,9 @@
 import { createServer } from 'node:http';
-import { mkdir, open, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { openDatabase } from './database.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import { createSite, readPublicAsset } from './site.mjs';
 import { handleApi } from './api.mjs';
 import { createAuth } from './auth.mjs';
@@ -27,7 +27,28 @@ const clientSource = createClientSource(local ? undefined : process.env.NXBARBER
 const directory = resolve(process.env.NXBARBER_DATA_DIR || (local ? '.local' : 'data'));
 const uploads = join(directory,'photos');
 await mkdir(uploads,{recursive:true});
-const db = await openDatabase();
+const db = new DatabaseSync(join(directory,'nxbarber.sqlite'));
+db.exec('PRAGMA foreign_keys = ON');
+if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='shops'").get()) {
+  const schema = await readFile(new URL('../drizzle/0000_nxbarber.sql',import.meta.url),'utf8');
+  db.exec('BEGIN');
+  try {
+    db.exec(schema);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+db.exec(await readFile(new URL('../drizzle/0001_accounts.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0002_billing.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0003_shop_primary_barbers.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0004_platform_admin.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0005_shop_responsibles.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0006_renewal_discounts.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0007_booking_phone_index.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0008_gallery_storage.sql',import.meta.url),'utf8'));
+db.exec(await readFile(new URL('../drizzle/0009_email_verification.sql',import.meta.url),'utf8'));
 const mail = await createVerificationMailer({
   local, directory, smtpUrl:process.env.NXBARBER_SMTP_URL, from:process.env.NXBARBER_MAIL_FROM
 });

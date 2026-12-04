@@ -21,7 +21,6 @@ async function collect(relative) {
     if (relative === 'package.json') {
       const manifest = JSON.parse(body);
       manifest.scripts = {start:demoOnly ? 'node server/demo.mjs' : manifest.scripts.start};
-      delete manifest.devDependencies;
       if (demoOnly) delete manifest.dependencies;
       body = Buffer.from(JSON.stringify(manifest,null,2) + '\n');
     } else if (demoOnly && relative === 'discloud.config') {

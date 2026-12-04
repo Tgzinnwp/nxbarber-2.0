@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { testDatabase } from './test-database.mjs';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { handleApi } from '../server/api.mjs';
 import { createAuth } from '../server/auth.mjs';
@@ -12,6 +13,7 @@ const day = 86_400_000;
 const prices = Object.fromEntries(['starter', 'profissional', 'business'].map(plan => [
   plan, { monthly:'price_' + plan + '_monthly', annual:'price_' + plan + '_annual' }
 ]));
+const schema = name => readFileSync(new URL('../drizzle/' + name + '.sql', import.meta.url), 'utf8');
 
 function stripeEvent(type, valid = true) {
   const body = JSON.stringify({ type, livemode:false, data:{ object:{
@@ -27,8 +29,11 @@ function stripeEvent(type, valid = true) {
 for (const [plan, cycles] of Object.entries(prices)) {
   for (const [cycle, price] of Object.entries(cycles)) {
     test(`${plan} ${cycle}: prazo de 14 dias, e-mail e eventos de cobrança`, async () => {
-      const db = await testDatabase();
+      const db = new DatabaseSync(':memory:');
       try {
+        for (const name of ['0000_nxbarber', '0001_accounts', '0002_billing', '0003_shop_primary_barbers', '0005_shop_responsibles', '0009_email_verification']) {
+          db.exec(schema(name));
+        }
         const email = 'barbeiro@example.test';
         const checkoutUrl = 'https://checkout.stripe.com/example';
         let stripeStatus = 'active';
@@ -87,12 +92,12 @@ for (const [plan, cycles] of Object.entries(prices)) {
         assert.equal(initial.billing.email, email);
         assert.equal(initial.billing.remaining, 14);
         assert.equal(initial.billing.trialEndsAt - initial.shop.created, 14 * day);
-        assert.equal((await billing.access(initial.shop, initial.billing.trialEndsAt - 1)).allowed, true);
-        assert.equal((await billing.access(initial.shop, initial.billing.trialEndsAt)).allowed, false);
+        assert.equal(billing.access(initial.shop, initial.billing.trialEndsAt - 1).allowed, true);
+        assert.equal(billing.access(initial.shop, initial.billing.trialEndsAt).allowed, false);
         assert.equal((await call('billing/checkout', {})).status, 409);
         assert.equal((await (await call('public/barbearia-teste')).json()).bookingAvailable, true);
 
-        await db.prepare('UPDATE nxbarber.shops SET created=?').run(Date.now() - 14 * day);
+        db.prepare('UPDATE shops SET created=?').run(Date.now() - 14 * day);
         const expired = await (await call('dashboard')).json();
         assert.equal(expired.billing.allowed, false);
         assert.equal(expired.bookings, undefined);
@@ -121,32 +126,36 @@ for (const [plan, cycles] of Object.entries(prices)) {
         assert.equal((await notify('customer.subscription.deleted')).status, 200);
         assert.equal(await access(), false);
       } finally {
-        await db.close();
+        db.close();
       }
     });
   }
 }
 
 test('downgrade para Starter mantém o titular e preserva equipe e agendamentos', async () => {
-  const db = await testDatabase();
+  const db = new DatabaseSync(':memory:');
   const bookingDay = new Intl.DateTimeFormat('sv-SE', { timeZone:'America/Sao_Paulo' }).format(Date.now() + day);
   try {
-    await db.exec(`
-      INSERT INTO nxbarber.shops (id,owner,name,slug,plan,cycle,created) VALUES
+    for (const name of ['0000_nxbarber', '0001_accounts', '0002_billing']) db.exec(schema(name));
+    db.exec(`
+      INSERT INTO shops (id,owner,name,slug,plan,cycle,created) VALUES
         ('shop','owner','Barbearia teste','barbearia-teste','profissional','monthly',0),
         ('other','other-owner','Outra barbearia','outra-barbearia','profissional','monthly',0);
-      INSERT INTO nxbarber.team (id,shop,name,title,active) VALUES
+      INSERT INTO team (id,shop,name,title,active) VALUES
         ('titular','shop','Zeca','Proprietário',0),
         ('colega','shop','Ana','Barbeiro principal',1),
         ('outro','other','Outro barbeiro','Barbeiro principal',1);
-      INSERT INTO nxbarber.services (id,shop,name,duration,price) VALUES ('corte','shop','Corte',30,4500);
-      INSERT INTO nxbarber.stripe_billing (shop,customer,subscription,status) VALUES ('shop','cus_fixture','sub_fixture','active');
+      INSERT INTO services (id,shop,name,duration,price) VALUES ('corte','shop','Corte',30,4500);
+      INSERT INTO stripe_billing (shop,customer,subscription,status) VALUES ('shop','cus_fixture','sub_fixture','active');
     `);
-    await db.prepare(`INSERT INTO nxbarber.bookings (id,shop,barber,service,name,day,start,"end",price,commission) VALUES
+    db.prepare(`INSERT INTO bookings (id,shop,barber,service,name,day,start,end,price,commission) VALUES
       ('reserva','shop','colega','corte','Cliente',?,540,570,4500,0)`).run(bookingDay);
-    await db.exec("INSERT INTO nxbarber.shop_primary_barbers (shop,barber) VALUES ('shop','titular'), ('other','outro')");
-    assert.equal((await db.prepare("SELECT barber FROM nxbarber.shop_primary_barbers WHERE shop='shop'").get()).barber, 'titular');
-    assert.equal((await db.prepare("SELECT active FROM nxbarber.team WHERE id='colega'").get()).active, 1);
+    const primaryBarbersSchema = schema('0003_shop_primary_barbers');
+    db.exec(primaryBarbersSchema);
+    db.exec(schema('0005_shop_responsibles'));
+    db.exec(primaryBarbersSchema);
+    assert.equal(db.prepare("SELECT barber FROM shop_primary_barbers WHERE shop='shop'").get().barber, 'titular');
+    assert.equal(db.prepare("SELECT active FROM team WHERE id='colega'").get().active, 1);
 
     let plan = 'starter';
     const billing = createBilling(db, {
@@ -173,10 +182,10 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
       assert.equal((await call(`public/barbearia-teste/slots?barber=colega&service=corte&day=${bookingDay}`)).status, 400);
     }
     assert.equal((await call('team/reactivate', { id:'colega' })).status, 403);
-    assert.equal((await db.prepare("SELECT active FROM nxbarber.team WHERE id='outro'").get()).active, 1);
+    assert.equal(db.prepare("SELECT active FROM team WHERE id='outro'").get().active, 1);
     plan = 'profissional';
     assert.equal((await handleApi(stripeEvent('customer.subscription.updated'), env)).status, 200);
-    assert.equal((await db.prepare("SELECT active FROM nxbarber.team WHERE id='colega'").get()).active, 0);
+    assert.equal(db.prepare("SELECT active FROM team WHERE id='colega'").get().active, 0);
     assert.equal((await call('team/reactivate', { id:'outro' })).status, 404);
     assert.equal((await call('team/reactivate', { id:'colega' })).status, 200);
     const restored = await (await call('dashboard')).json();
@@ -192,7 +201,7 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
     for (const name of ['Beto','Duda']) {
       assert.equal((await call('team/save', { name, commission:30 })).status, 200);
     }
-    await db.exec(`INSERT INTO nxbarber.team (id,shop,name,active) VALUES ('rui','shop','Rui',0), ('lia','shop','Lia',0)`);
+    db.exec(`INSERT INTO team (id,shop,name,active) VALUES ('rui','shop','Rui',0), ('lia','shop','Lia',0)`);
     const attempts = await Promise.all(['rui','lia'].map(id => call('team/reactivate', { id })));
     assert.deepEqual(attempts.map(response => response.status).sort(), [200,409]);
     const fullTeam = await (await call('dashboard')).json();
@@ -200,6 +209,6 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
     assert.equal((await call('team/save', { name:'Excedente', commission:30 })).status, 409);
     assert.equal((await call('team/reactivate', { id:'colega' })).status, 200);
   } finally {
-    await db.close();
+    db.close();
   }
 });

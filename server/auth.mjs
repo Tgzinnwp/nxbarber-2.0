@@ -49,33 +49,45 @@ export function createAuth(db, { production, localOwner, publicUrl, mail }) {
     }
   }
 
-  async function startSession(request, accountId, now) {
+  function transact(operation) {
+    db.exec('BEGIN');
+    try {
+      const result = operation();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function startSession(request, accountId, now) {
     const token = randomBytes(32).toString('hex');
     const previous = sessionFrom(request);
-    await db.prepare('DELETE FROM nxbarber.sessions WHERE expires<=?').run(now);
-    if (previous) await db.prepare('DELETE FROM nxbarber.sessions WHERE token_hash=?').run(previous);
-    await db.prepare('INSERT INTO nxbarber.sessions (token_hash,account,expires) VALUES (?,?,?)').run(digest(token),accountId,now + sessionSeconds * 1000);
+    db.prepare('DELETE FROM sessions WHERE expires<=?').run(now);
+    if (previous) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(previous);
+    db.prepare('INSERT INTO sessions (token_hash,account,expires) VALUES (?,?,?)').run(digest(token),accountId,now + sessionSeconds * 1000);
     return { 'set-cookie':cookie(token,sessionSeconds) };
   }
 
   async function confirmEmail(request, body, source) {
     confirmations.take(source);
     const { token, password } = body ?? {};
-    if (!await verification.valid(token)) throw invalidConfirmation();
+    if (!verification.valid(token)) throw invalidConfirmation();
     if (typeof password !== 'string' || password.length < 12 || password.length > 128) {
       throw new ApiError('Use uma senha de 12 a 128 caracteres.');
     }
     const salt = randomBytes(16).toString('hex');
     const passwordHash = await hashPassword(password, salt, source);
-    const result = await db.transaction(async () => {
+    const result = transact(() => {
       const now = Date.now();
-      const pending = await verification.consume(token, now);
+      const pending = verification.consume(token, now);
       if (!pending) return null;
       const id = randomUUID();
-      const insert = await db.prepare(`INSERT INTO nxbarber.accounts (id,email,salt,password_hash) VALUES (?,?,?,?)
+      const insert = db.prepare(`INSERT INTO accounts (id,email,salt,password_hash) VALUES (?,?,?,?)
         ON CONFLICT(email) DO NOTHING`).run(id, pending.email, salt, passwordHash.toString('hex'));
       if (!insert.changes) return null;
-      return { headers:await startSession(request,id,now), plan:pending.plan, cycle:pending.cycle };
+      return { headers:startSession(request,id,now), plan:pending.plan, cycle:pending.cycle };
     });
     if (!result) throw invalidConfirmation();
     return send({ok:true,plan:result.plan,cycle:result.cycle},201,result.headers);
@@ -83,17 +95,17 @@ export function createAuth(db, { production, localOwner, publicUrl, mail }) {
 
   return {
     deliverVerificationEmails:verification.deliver,
-    async owner(request) {
+    owner(request) {
       if (localOwner) return 'nxbarber-local-owner';
       const session = sessionFrom(request);
       if (!session) return null;
-      return (await db.prepare('SELECT account FROM nxbarber.sessions WHERE token_hash=? AND expires>?').get(session,Date.now()))?.account;
+      return db.prepare('SELECT account FROM sessions WHERE token_hash=? AND expires>?').get(session,Date.now())?.account;
     },
 
     async handle(request, action, source = 'unknown') {
       if (action === 'logout') {
         const session = sessionFrom(request);
-        if (session) await db.prepare('DELETE FROM nxbarber.sessions WHERE token_hash=?').run(session);
+        if (session) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(session);
         return send({ok:true},200,{'set-cookie':cookie('',0)});
       }
       if (!['register','login','confirm-email'].includes(action)) throw new ApiError('Rota não encontrada.', 404);
@@ -103,18 +115,18 @@ export function createAuth(db, { production, localOwner, publicUrl, mail }) {
       if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError('Informe um e-mail válido.');
       if (action === 'register') {
         registrations.take(source);
-        await verification.request(email,body);
+        verification.request(email,body);
         return send({ok:true,message:'Se for possível cadastrar esse endereço, você receberá um link para confirmar o e-mail.'},202);
       }
       const password = body?.password;
       if (typeof password !== 'string' || !password.length || password.length > 128) throw new ApiError('Informe sua senha.');
       const accountSource = `${source}|${email}`;
-      const account = await db.prepare('SELECT id,salt,password_hash FROM nxbarber.accounts WHERE email=?').get(email);
+      const account = db.prepare('SELECT id,salt,password_hash FROM accounts WHERE email=?').get(email);
       const passwordHash = await hashPassword(password,account?.salt ?? fallbackSalt,source,accountSource);
       if (!account || !timingSafeEqual(Buffer.from(account.password_hash,'hex'),passwordHash)) {
         throw new ApiError('E-mail ou senha inválidos.', 401);
       }
-      const headers = await db.transaction(async () => startSession(request,account.id,Date.now()));
+      const headers = transact(() => startSession(request,account.id,Date.now()));
       loginsByAccount.reset(accountSource);
       return send({ok:true},200,headers);
     }

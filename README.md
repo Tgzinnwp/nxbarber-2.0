@@ -4,9 +4,9 @@ Aplicação de gestão para barbearias com página institucional, painel de admi
 
 ## Rodar localmente
 
-Com Node.js 24 ou posterior, execute `npm ci`. Crie um banco PostgreSQL de desenvolvimento e defina `DATABASE_URL=postgresql://usuario:senha@localhost:5432/nxbarber_dev` em um `.env` local com suas credenciais. Execute `npm run dev` e abra [localhost:3000](http://localhost:3000/). O servidor escuta apenas no endereço local e abre o painel como proprietário de desenvolvimento. O PostgreSQL guarda os cadastros e agendamentos. As fotos ficam em `.local/photos/`. Para testar cadastro, login e saída, execute `npm run dev -- --accounts`. Use `NXBARBER_PORT` e `NXBARBER_DATA_DIR` para alterar a porta e o diretório local.
+Com Node.js 24 ou posterior, execute `npm run dev` e abra [localhost:3000](http://localhost:3000/). O servidor escuta apenas no endereço local e abre o painel como proprietário de desenvolvimento. SQLite e fotos ficam em `.local/`. Para testar cadastro, login e saída, execute `npm run dev -- --accounts`. Use `NXBARBER_PORT` e `NXBARBER_DATA_DIR` para alterar a porta e o diretório local.
 
-Execute `npm test` para validar cadastro, agenda, administração, cobrança e galeria em PostgreSQL embarcado (PGlite). Os testes criam bancos temporários em memória.
+Execute `node --test scripts/security.test.mjs` para testar os limites de login, cadastro, agendamento público e galeria.
 
 Para testar a confirmação por e-mail, rode `npm run dev -- --accounts`, solicite um cadastro e abra o link gravado em `.local/email-outbox/`. Se `NXBARBER_DATA_DIR` estiver configurado, a caixa de saída fica nesse diretório. O modo local grava os links em disco, sem enviar e-mails reais.
 
@@ -20,7 +20,7 @@ Cada barbearia pode armazenar até 40 fotos e 40 MB na galeria, com até 4 MB po
 
 ## Publicar na Hostinger pelo GitHub
 
-O NxBarber roda como uma aplicação web Node.js com PostgreSQL. Na inicialização, o servidor cria o esquema privado `nxbarber` e aplica a migração de `drizzle/postgres/` em uma transação. A versão fica registrada no banco para os próximos deploys. O usuário da conexão deve poder criar o esquema e suas tabelas. Este projeto parte de um banco vazio.
+O NxBarber roda como uma aplicação web Node.js com SQLite. O servidor entrega a interface diretamente de `public/` e aplica as migrações de `drizzle/` ao iniciar.
 
 1. Envie as alterações para a branch `producao` de `Tgzinnwp/nxbarber-2.0`. Inclua o `package-lock.json`, o arquivo `hostinger.cjs` e todos os arquivos de `server/`, `drizzle/` e `public/` usados pela versão que será publicada.
 2. No hPanel, adicione um site do tipo **Aplicação web Node.js**, conecte o repositório do GitHub e use os valores abaixo. [Guia de publicação da Hostinger](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/)
@@ -36,21 +36,19 @@ O NxBarber roda como uma aplicação web Node.js com PostgreSQL. Na inicializaç
    | Diretório de saída | Deixe em branco |
    | Arquivo de entrada | `hostinger.cjs` |
 
-3. No painel da aplicação Node.js, abra **Database → Connect → Supabase** e escolha **Create a new database** ou selecione o projeto PostgreSQL dedicado ao NxBarber. Confira as variáveis que o assistente adicionou. Se houver apenas a URL HTTPS da API e chaves do Supabase, adicione também a URI PostgreSQL do **Session pooler** em `DATABASE_URL`. Copie o valor diretamente entre os painéis e substitua o marcador de senha pela senha do banco codificada para URL. [Guia da Hostinger para PostgreSQL](https://www.hostinger.com/support/connecting-a-supabase-database-to-a-hostinger-node-js-application/)
+3. Use `~/nxbarber-data` como pasta privada dos dados. Na primeira inicialização, `hostinger.cjs` resolve o diretório pessoal do usuário da hospedagem e cria a pasta com permissão de acesso apenas para esse usuário. Também é possível informar o caminho absoluto de uma pasta existente. Se já houver clientes na hospedagem anterior, interrompa as gravações, faça uma cópia consistente do diretório de dados e restaure-a na pasta escolhida **antes da primeira inicialização em produção**.
 4. Em **Environment Variables**, cadastre cada variável separadamente. O servidor usa a porta fornecida em `PORT` ou, por padrão, a porta `3000`. [Variáveis de ambiente no hPanel](https://www.hostinger.com/support/how-to-add-environment-variables-during-node-js-application-deployment/)
 
    | Variável | Valor ou finalidade |
    | --- | --- |
    | `NXBARBER_PUBLIC_URL` | Origem HTTPS que os clientes vão acessar, por exemplo `https://agenda.seu-dominio.com`. Usada também nos links de confirmação e retornos do Checkout. |
-   | `DATABASE_URL` | URI de conexão iniciada por `postgresql://` ou `postgres://`. O servidor também reconhece `SUPABASE_DB_URL` e `POSTGRES_URL` contendo a URI completa. |
-   | `DATABASE_SSL_CA` | Certificado da autoridade em formato PEM se a conexão TLS exigir a CA do provedor. Conexões remotas validam o certificado e o nome do servidor. |
-   | `NXBARBER_DATA_DIR` | `~/nxbarber-data`. O servidor cria a pasta privada da galeria na primeira inicialização. Mantenha esse valor em cada publicação. |
+   | `NXBARBER_DATA_DIR` | `~/nxbarber-data`. Mantenha o mesmo valor em cada publicação. |
    | `NXBARBER_SMTP_URL` e `NXBARBER_MAIL_FROM` | URL SMTP autenticada (`smtps://` ou `smtp://` com STARTTLS) e remetente autorizado. São necessárias para confirmar novos cadastros. |
    | `STRIPE_API_KEY` e `STRIPE_WEBHOOK_SECRET` | Chave da conta Stripe e segredo do destino que entrega eventos em `https://SEU-DOMINIO/api/stripe/webhook`. Confira os eventos e as permissões em **Assinaturas NxBarber**. |
    | `NXBARBER_ADMIN_TOKEN_HASH` | Hash da chave do proprietário para habilitar `/administracao`. Veja **Área administrativa**. |
    | `NXBARBER_TRUSTED_PROXIES` | Se a hospedagem confirmar os IPs ou redes dos proxies que encaminham o IP do cliente, informe-os separados por vírgula. Sem essa configuração, clientes atrás do mesmo proxy compartilham os limites de tentativas. |
 
-5. Clique em **Deploy**. Abra `https://SEU-DOMINIO/healthz` e confira `{"status":"ok","app":"nxbarber"}`. Abra a página inicial. Com o SMTP configurado, confirme um cadastro de teste, crie uma barbearia e confira a agenda após reiniciar o aplicativo. Ao mudar o domínio, ajuste o destino do webhook na Stripe e confira uma entrega com resposta HTTP `2xx`. Valide também a chegada de um e-mail de confirmação e o domínio do link recebido.
+5. Clique em **Deploy**. Abra `https://SEU-DOMINIO/healthz` e confira `{"status":"ok","app":"nxbarber"}`. Abra a página inicial e confira uma barbearia e uma foto conhecidas se tiver restaurado dados. Ao mudar o domínio, ajuste o destino do webhook na Stripe e confira uma entrega com resposta HTTP `2xx`. Valide também a chegada de um e-mail de confirmação e o domínio do link recebido.
 
 Para testar essa mesma entrada localmente, instale as dependências com `npm ci`, configure as variáveis no ambiente ou em um `.env` local e execute `npm run start:hostinger` com uma pasta de dados exclusiva para o teste.
 
@@ -58,13 +56,13 @@ Para testar essa mesma entrada localmente, instale as dependências com `npm ci`
 
 O `discloud.config` usa o padrão do NxBarber anterior, com `TYPE=site`, `ID=nxbarber`, a versão LTS atual do Node.js e `npm start`. O servidor de produção escuta em `0.0.0.0:8080` e oferece cadastro e login por e-mail e senha. [Requisitos da Discloud](https://docs.discloud.com/faq/general-questions/how-to-create-a-subdomain).
 
-Os limites de login, cadastro e reservas públicas usam o IP da conexão. Atrás de um proxy reverso, defina `NXBARBER_TRUSTED_PROXIES` com os IPs ou redes CIDR dos proxies confiáveis, separados por vírgula. Confirme que eles sobrescrevem `X-Forwarded-For` ou acrescentam o IP do par à direita. Sem essa configuração, os visitantes que chegam pelo mesmo proxy compartilham os limites por origem. Os contadores de tentativas são mantidos por processo. O limite de reservas futuras por telefone é aplicado no PostgreSQL.
+Os limites de login, cadastro e reservas públicas usam o IP da conexão. Atrás de um proxy reverso, defina `NXBARBER_TRUSTED_PROXIES` com os IPs ou redes CIDR dos proxies confiáveis, separados por vírgula. Confirme que eles sobrescrevem `X-Forwarded-For` ou acrescentam o IP do par à direita. Sem essa configuração, os visitantes que chegam pelo mesmo proxy compartilham os limites por origem. Os contadores de tentativas são mantidos por processo. O limite de reservas futuras por telefone é aplicado no SQLite.
 
 Para habilitar novos cadastros em produção, adicione `NXBARBER_SMTP_URL` e `NXBARBER_MAIL_FROM` ao secret `NXBARBER_ENV_FILE`. Use `smtps://` para TLS na conexão ou `smtp://` para STARTTLS obrigatório. A aplicação usa `NXBARBER_PUBLIC_URL` nos links de confirmação, que são de uso único e expiram em até 30 minutos. Cadastros antigos já ativos continuam acessíveis com a senha existente. [Configuração SMTP](https://nodemailer.com/smtp)
 
 1. Se o NxBarber ainda não estiver cadastrado na Discloud, confirme que `ID` em `discloud.config` corresponde ao subdomínio reservado. Gere o ZIP com `npm run package:discloud` e envie `releases/nxbarber-discloud.zip` pelo painel da hospedagem. [Formato do ZIP](https://docs.discloud.com/faq/general-questions/what-is-the-root-of-the-project).
 2. No GitHub, abra **Settings → Secrets and variables → Actions**. Em **Variables**, adicione `DISCLOUD_APP_ID` com o ID copiado da ficha do aplicativo na Discloud. Em **Secrets**, adicione `DISCLOUD_TOKEN` com o token da API da hospedagem e `NXBARBER_ENV_FILE` com o conteúdo completo do `.env` de produção, seguindo a seção abaixo. [Token da Discloud](https://docs.discloud.com/faq/general-questions/how-can-i-get-my-discloud-api-token) · [Secrets do GitHub](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
-3. Para atualizar, envie as mudanças à branch `producao` e execute **Actions → Publicar na Discloud → Run workflow** nessa branch. A Action valida a cobrança, atualiza a aplicação existente e consulta `/healthz`. O banco usa a conexão PostgreSQL de `DATABASE_URL`. As fotos ficam em `data/photos/` ou em `photos/` dentro de `NXBARBER_DATA_DIR`. [Action oficial da Discloud](https://github.com/discloud/deploy-action).
+3. Para atualizar, envie as mudanças à branch `producao` e execute **Actions → Publicar na Discloud → Run workflow** nessa branch. A Action valida a cobrança, atualiza a aplicação existente e consulta `/healthz`. O banco SQLite e as fotos ficam em `data/` ou no `NXBARBER_DATA_DIR` configurado. Faça um backup antes da primeira atualização e mantenha o mesmo diretório de dados. [Action oficial da Discloud](https://github.com/discloud/deploy-action).
 
 ## Assinaturas NxBarber
 
@@ -78,10 +76,9 @@ O cadastro da barbearia inicia 14 dias de acesso sem cartão nos planos Starter,
    - `invoice.paid`, `invoice.payment_failed`
 
 3. No **Portal do Cliente** de produção, salve a configuração com histórico de faturas e atualização da forma de pagamento habilitados. Deixe a edição de e-mail desativada para preservar o vínculo com a conta do NxBarber. Se habilitar recibos e avisos de pagamento, essas preferências se aplicam à conta Stripe inteira. [Configuração do Portal do Cliente](https://docs.stripe.com/customer-management/configure-portal) · [E-mails da Stripe](https://dashboard.stripe.com/settings/emails).
-4. Preencha `NXBARBER_ENV_FILE` nos **Secrets** do GitHub com as variáveis abaixo. Substitua o domínio de exemplo pela origem HTTPS da aplicação, sem caminho. Se já existir um `.env` na Discloud, inclua nele todas as variáveis que precisam ser preservadas, pois a Action substitui o arquivo de produção. Mantenha as chaves no campo protegido do GitHub. [Arquivo de ambiente na Discloud](https://docs.discloud.com/faq/general-questions/.env-file).
+4. Preencha `NXBARBER_ENV_FILE` nos **Secrets** do GitHub com as três linhas abaixo. Substitua o domínio de exemplo pela origem HTTPS da aplicação, sem caminho. Se já existir um `.env` na Discloud, inclua nele todas as variáveis que precisam ser preservadas, pois a Action substitui o arquivo de produção. Mantenha as chaves no campo protegido do GitHub. [Arquivo de ambiente na Discloud](https://docs.discloud.com/faq/general-questions/.env-file).
 
    ```dotenv
-   DATABASE_URL=postgresql://usuario:senha@host:5432/postgres
    NXBARBER_PUBLIC_URL=https://nxbarber.discloud.app
    STRIPE_API_KEY=<chave-restrita-de-producao>
    STRIPE_WEBHOOK_SECRET=<segredo-do-webhook-de-producao>

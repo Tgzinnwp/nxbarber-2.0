@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
-import { testDatabase } from './test-database.mjs';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createAdmin } from '../server/admin.mjs';
 import { handleApi } from '../server/api.mjs';
@@ -11,8 +12,12 @@ const token = 'ab'.repeat(32);
 const tokenHash = createHash('sha256').update(token).digest('hex');
 
 test('administração isola a sessão, controla acesso e cobrança e exige confirmação para excluir', async () => {
-  const db = await testDatabase();
+  const db = new DatabaseSync(':memory:');
   try {
+    db.exec('PRAGMA foreign_keys = ON');
+    for (const schema of ['0000_nxbarber','0001_accounts','0002_billing','0003_shop_primary_barbers','0004_platform_admin','0005_shop_responsibles','0006_renewal_discounts','0008_gallery_storage']) {
+      db.exec(readFileSync(new URL('../drizzle/' + schema + '.sql', import.meta.url),'utf8'));
+    }
     const seconds = Math.floor(Date.now() / 1000);
     const cycleEnd = seconds + 8 * 86400;
     const dateIn = days => new Date((seconds + days * 86400) * 1000).toISOString().slice(0,10);
@@ -79,7 +84,7 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
         body:body === undefined ? undefined : JSON.stringify(body)
       }),env);
     const manage = (id,action,fields = {}) => api('admin/shops',{id,action,...fields},{admin:true});
-    await db.prepare("INSERT INTO nxbarber.accounts (id,email,salt,password_hash) VALUES ('owner','original@example.test','salt','hash')").run();
+    db.prepare("INSERT INTO accounts (id,email,salt,password_hash) VALUES ('owner','original@example.test','salt','hash')").run();
     const signup = {name:'Barbearia teste',barber:'Titular',plan:'profissional',fullName:'Responsável Inicial',cpf:'000.000.001-91'};
     assert.equal((await api('shop',{...signup,cpf:'000.000.000-00'},{tenant:true})).status,400);
     const shop = await (await api('shop',signup,{tenant:true})).json();
@@ -124,7 +129,7 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     assert.equal((await (await api('public/' + shop.slug)).json()).bookingAvailable,true);
 
     assert.equal((await api('team/save',{name:'Outro',commission:0},{tenant:true})).status,200);
-    await db.prepare("INSERT INTO nxbarber.stripe_billing (shop,customer,subscription,status) VALUES (?,'cus_test','sub_test','active')").run(shop.id);
+    db.prepare("INSERT INTO stripe_billing (shop,customer,subscription,status) VALUES (?,'cus_test','sub_test','active')").run(shop.id);
     const details = await (await api('admin/billing?shop=' + shop.id,undefined,{admin:true})).json();
     assert.equal(details.subscription.status,'active');
     assert.equal(details.invoices[0].amount,6990);
@@ -162,13 +167,13 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     assert.equal((await manage(shop.id,'delete',{confirmation:'errado'})).status,400);
     assert.equal((await manage(shop.id,'delete',{confirmation:shop.slug})).status,409);
     subscription.status = 'canceled';
-    await db.prepare("INSERT INTO nxbarber.photos (id,shop,title,mime,created) VALUES ('photo',?,'Corte','image/png',0)").run(shop.id);
-    const storage = db.prepare('INSERT INTO nxbarber.gallery_storage (id,shop,bytes,pending_since) VALUES (?,?,?,?)');
-    await storage.run('photo',shop.id,70,null);
-    await storage.run('pending-photo',shop.id,70,Date.now());
+    db.prepare("INSERT INTO photos (id,shop,title,mime,created) VALUES ('photo',?,'Corte','image/png',0)").run(shop.id);
+    const storage = db.prepare('INSERT INTO gallery_storage (id,shop,bytes,pending_since) VALUES (?,?,?,?)');
+    storage.run('photo',shop.id,70,null);
+    storage.run('pending-photo',shop.id,70,Date.now());
     assert.equal((await manage(shop.id,'delete',{confirmation:shop.slug})).status,200);
     assert.deepEqual(cleaned.sort(),['pending-photo','photo']);
-    assert.equal((await db.prepare('SELECT count(*) AS total FROM nxbarber.gallery_storage WHERE shop=?').get(shop.id)).total,0);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM gallery_storage WHERE shop=?').get(shop.id).total,0);
     assert.equal((await api('public/' + shop.slug)).status,404);
     assert.deepEqual(await (await api('dashboard',undefined,{tenant:true})).json(),{shop:null});
     const { records } = await (await api('admin/audit',undefined,{admin:true})).json();
@@ -182,6 +187,6 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     assert.equal((await api('admin/logout',{}, {admin:true})).status,200);
     assert.equal((await api('admin/shops',undefined,{admin:true})).status,401);
   } finally {
-    await db.close();
+    db.close();
   }
 });

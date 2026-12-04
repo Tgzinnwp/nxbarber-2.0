@@ -30,20 +30,20 @@ export function responsibleFields(body) {
   return { fullName, cpf };
 }
 
-export async function readResponsible(db, shop) {
-  return await db.prepare('SELECT full_name AS "fullName",cpf FROM nxbarber.shop_responsibles WHERE shop=?').get(shop)
+export function readResponsible(db, shop) {
+  return db.prepare('SELECT full_name AS fullName,cpf FROM shop_responsibles WHERE shop=?').get(shop)
     ?? { fullName:'', cpf:'' };
 }
 
-export async function writeResponsible(db, shop, { fullName, cpf }) {
-  await db.prepare(`INSERT INTO nxbarber.shop_responsibles (shop,full_name,cpf) VALUES (?,?,?)
+export function writeResponsible(db, shop, { fullName, cpf }) {
+  db.prepare(`INSERT INTO shop_responsibles (shop,full_name,cpf) VALUES (?,?,?)
     ON CONFLICT(shop) DO UPDATE SET full_name=excluded.full_name,cpf=excluded.cpf`).run(shop,fullName,cpf);
 }
 
-export async function updateShopProfile(db, shop, body) {
+export function updateShopProfile(db, shop, body) {
   const name = required(body.name, 'o nome da barbearia', 70);
   const opens = integer(body.opens, 0, 1439);
   const closes = integer(body.closes, opens + 15, 1439);
-  await db.prepare('UPDATE nxbarber.shops SET name=?,description=?,address=?,phone=?,opens=?,closes=? WHERE id=?')
+  db.prepare('UPDATE shops SET name=?,description=?,address=?,phone=?,opens=?,closes=? WHERE id=?')
     .run(name,clean(body.description,280),clean(body.address,150),clean(body.phone,24),opens,closes,shop);
 }
