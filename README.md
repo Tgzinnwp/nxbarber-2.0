@@ -43,7 +43,7 @@ O NxBarber roda como uma aplicação web Node.js com PostgreSQL. Na inicializaç
    | --- | --- |
    | `NXBARBER_PUBLIC_URL` | Origem HTTPS que os clientes vão acessar, por exemplo `https://agenda.seu-dominio.com`. Usada também nos links de confirmação e retornos do Checkout. |
    | `DATABASE_URL` | URI de conexão iniciada por `postgresql://` ou `postgres://`. O servidor também reconhece `SUPABASE_DB_URL` e `POSTGRES_URL` contendo a URI completa. |
-   | `DATABASE_SSL_CA` | Certificado da autoridade em formato PEM se a conexão TLS exigir a CA do provedor. Conexões remotas validam o certificado e o nome do servidor. |
+   | `DATABASE_SSL_CA` | Opcional. O aplicativo já inclui a CA pública do Supabase para o Session pooler e a conexão direta. Para usar outra CA, cole o certificado PEM completo. Um valor explícito substitui a seleção automática. |
    | `NXBARBER_DATA_DIR` | `~/nxbarber-data`. O servidor cria a pasta privada da galeria na primeira inicialização. Mantenha esse valor em cada publicação. |
    | `NXBARBER_SMTP_URL` e `NXBARBER_MAIL_FROM` | URL SMTP autenticada (`smtps://` ou `smtp://` com STARTTLS) e remetente autorizado. São necessárias para confirmar novos cadastros. |
    | `STRIPE_API_KEY` e `STRIPE_WEBHOOK_SECRET` | Chave da conta Stripe e segredo do destino que entrega eventos em `https://SEU-DOMINIO/api/stripe/webhook`. Confira os eventos e as permissões em **Assinaturas NxBarber**. |
