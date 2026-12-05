@@ -18,6 +18,15 @@ jobs:
   validar:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: nxbarber_test
+          POSTGRES_PASSWORD: nxbarber_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,8 +35,13 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Validar cobrança, administração e segurança
-        run: node --test scripts/billing.test.mjs scripts/admin.test.mjs scripts/security.test.mjs
+      - run: npm ci
+      - name: Validar conexões e transações no PostgreSQL
+        env:
+          NXBARBER_TEST_DATABASE_URL: postgresql://postgres:nxbarber_ci@127.0.0.1:5432/nxbarber_test
+        run: node --test scripts/postgres.integration.mjs
+      - name: Executar testes da aplicação
+        run: npm test
       - name: Gerar e verificar o ZIP
         run: |
           npm run package:discloud

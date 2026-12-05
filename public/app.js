@@ -1,5 +1,5 @@
-import { advanceGallery, api, ApiError, brand, cash, displayDate, field, formatSlug, html, icon, initDialogButtonPressFeedback, initSelectClickFeedback, initSelectOptionKeyboardFeedback, initSelectOutsideClickFeedback, loadingStatus, mins, modal, pendingButton, publicPath, renderNotification, responsibleInputs, select, time, toast, today } from './ui.js';
-import { landing, plans, pricing } from './marketing.js';
+import { initGalleryControls, api, ApiError, brand, cash, displayDate, field, formatSlug, html, icon, initDialogButtonPressFeedback, initSelectClickFeedback, initSelectOptionKeyboardFeedback, initSelectOutsideClickFeedback, loadingStatus, mins, modal, pendingButton, publicPath, renderNotification, responsibleInputs, select, time, toast, today } from './ui.js';
+import { landing, plans } from './marketing.js';
 import { bookingConfirmation, bookingForm, bookingPage, demoData, initBookingSelectFeedback, localSlots, stepDay, syncBookingSubmit, updateSlots } from './booking.js';
 import { agendaSchedule, dashboard, dashboardError, editForm, financePeriod, tabExists } from './dashboard.js';
 import { initPanelCalendar, initPanelMonthPicker } from './panel-calendar.js';
@@ -13,7 +13,7 @@ const state = { tab: url.searchParams.get('aba'), day:today(), month:today().sli
 if (!tabExists(state.tab)) state.tab = 'inicio';
 const view = url.pathname.replace(/\/+$/, '') || '/';
 const inDashboard = view === '/demo' || view === '/painel';
-const nexusDefault = 'https://nexusystems.discloud.dev';
+if (view !== '/') initGalleryControls(root);
 const savedMessages = { booking:'Agendamento registrado.', team:'Profissional salvo.', service:'Serviço salvo.', finance:'Lançamento registrado.' };
 let data, session;
 let demo = view === '/demo' || view === '/b/estudio-nx';
@@ -100,7 +100,8 @@ function confirmationPage() {
 
 async function boot() {
   if (view === '/') {
-    renderPublicPage(landing(nexusDefault,demoOnly));
+    root.innerHTML = landing(demoOnly);
+    await import('./home.js');
     return;
   }
   if (view === '/confirmar-email') {
@@ -222,11 +223,6 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if ('close' in dataset) dialog.close();
-  if ('stripToggle' in dataset) {
-    const paused = target.closest('.feature-strip').classList.toggle('paused');
-    target.setAttribute('aria-label', paused ? 'Retomar faixa de recursos' : 'Pausar faixa de recursos');
-    target.innerHTML = icon(paused ? 'play' : 'pause',16);
-  }
   if ('signout' in dataset) {
     const restore = pendingButton(target,inDashboard ? 'Saindo…' : undefined);
     try {
@@ -236,14 +232,6 @@ document.addEventListener('click', async (event) => {
       toast(error.message,'error');
       restore();
     }
-  }
-  if (dataset.billing) {
-    document.querySelector('#pricing-content').innerHTML = pricing(dataset.billing,demoOnly);
-    document.querySelector('[data-billing="' + dataset.billing + '"]').focus();
-  }
-  const cover = target.closest('[data-gallery]');
-  if (cover && ('coverIndex' in dataset || 'coverStep' in dataset)) {
-    advanceGallery(cover, 'coverIndex' in dataset ? Number(dataset.coverIndex) : Number(cover.dataset.index) + Number(dataset.coverStep));
   }
   if ('dashMenu' in dataset) {
     const workspace = target.closest('.workspace');
@@ -370,10 +358,6 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (event.key === 'Escape' && !dialog.open) root.querySelector('.workspace.nav-open .dashboard-menu')?.click();
-  const gallery = event.target.closest('[data-gallery]');
-  if (!gallery || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
-  event.preventDefault();
-  advanceGallery(gallery,Number(gallery.dataset.index)+(event.key === 'ArrowLeft' ? -1 : 1));
 });
 
 document.addEventListener('input', (event) => {

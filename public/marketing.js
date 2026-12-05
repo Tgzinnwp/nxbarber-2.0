@@ -1,4 +1,4 @@
-import { brand, cash, gallery, html, icon, photoSamples } from './ui.js';
+import { brand, cash, gallery, icon, photoSamples } from './ui.js';
 
 export const plans = [
   { id:'starter', name:'Starter', month:3990, year:39900, features:['1 profissional','Agendamentos ilimitados','Link de agendamento','Clientes, serviços e galeria'] },
@@ -63,7 +63,7 @@ function preview() {
   </div>`;
 }
 
-export function landing(nexus, demoOnly = false) {
+export function landing(demoOnly = false) {
   return `<header class="site-header landing-header"><a href="/" class="landing-wordmark">Nx<span class="accent">Barber</span></a></header>
   <main>
     <section class="hero" aria-labelledby="hero-heading">
@@ -71,7 +71,7 @@ export function landing(nexus, demoOnly = false) {
       <div class="frame hero-inner">
         <div class="hero-copy"><div class="eyebrow"><span></span> Gestão para barbearias</div>
           <h1 id="hero-heading"><span>Corte afiado.</span> <em>Gestão em dia.</em></h1>
-          <p>Agenda online, equipe e caixa num só painel.</p>
+          <p>O NxBarber reúne agenda online, equipe e caixa num só painel para sua barbearia.</p>
           <div class="hero-actions">${demoOnly
             ? `<a class="btn btn-primary btn-large" href="/demo">${icon('play',17)} Explorar demonstração</a><a class="btn btn-outline btn-large" href="/b/estudio-nx#agendar">Simular agendamento</a>`
             : `<a class="btn btn-primary btn-large" href="/cadastro">Testar grátis</a><a class="btn btn-outline btn-large" href="/demo">${icon('play',17)} Ver o painel</a>`}</div>
@@ -104,6 +104,6 @@ export function landing(nexus, demoOnly = false) {
   <footer class="site-footer"><div class="frame">
     <div class="footer-glass" data-scroll-reveal>${brand()}<div class="footer-links"><a href="#recursos">Recursos</a><a href="#planos">Planos</a>${demoOnly ? '<a href="/b/estudio-nx">Agendamento de exemplo</a>' : '<a href="/painel">Acessar painel</a>'}</div>${demoOnly ? '<a class="btn btn-outline" href="/demo">Abrir painel demo</a>' : '<a class="btn btn-outline" href="/cadastro">Testar grátis</a>'}</div>
     <div class="footer-wordmark" aria-hidden="true">NxBarber</div>
-    <div class="footer-base" data-scroll-reveal><span>© ${new Date().getFullYear()} NxBarber</span><a href="${html(nexus)}" target="_blank" rel="noopener noreferrer">Criado por <strong>Nexus Systems</strong> ${icon('external',15)}</a></div>
+    <div class="footer-base" data-scroll-reveal><span>© ${new Date().getFullYear()} NxBarber</span><a href="https://nxsystems.store/" target="_blank" rel="noopener noreferrer">Criado por <strong>Nexus Systems</strong> ${icon('external',15)}</a></div>
   </div></footer>`;
 }

@@ -1,7 +1,7 @@
-@font-face { font-family: "Barlow Condensed"; src: url("/fonts/barlow-condensed-800.ttf") format("truetype"); font-weight: 800; font-display: swap; }
-@font-face { font-family: "Barlow Condensed"; src: url("/fonts/barlow-condensed-700.ttf") format("truetype"); font-weight: 700; font-display: swap; }
-@font-face { font-family: "DM Sans"; src: url("/fonts/dm-sans.ttf") format("truetype"); font-weight: 100 1000; font-display: swap; }
-@font-face { font-family: "Space Mono"; src: url("/fonts/space-mono.ttf") format("truetype"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url("/fonts/barlow-condensed-800.woff") format("woff"); font-weight: 800; font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; src: url("/fonts/barlow-condensed-700.woff") format("woff"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "DM Sans"; src: url("/fonts/dm-sans.woff") format("woff"); font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: "Space Mono"; src: url("/fonts/space-mono.woff") format("woff"); font-weight: 400 700; font-display: swap; }
 :root {
   color-scheme: dark;
   --bg: #000000;
@@ -729,7 +729,7 @@ dialog::backdrop { background: #0c0a08b8; backdrop-filter: blur(3px); }
   .header-login { display: none; }
   .hero { min-height: 0; }
   .hero-inner { display: block; padding-block: 240px 39px; }
-  .hero-photo { left: 0; inset-block-end: auto; height: 325px; background-position: 66% 30%; }
+  .hero-photo { background-image: url("/images/hero-mobile.webp"); left: 0; inset-block-end: auto; height: 325px; background-position: 66% 30%; }
   .hero-fade { background: linear-gradient(0deg,var(--bg) 0%,var(--bg) 43%,#15100adb 52%,#28190e49 78%,transparent 100%); }
   .hero-copy { width: 100%; max-width: 425px; }
   .hero h1 { font-size: clamp(2.7rem,13.2vw,5.1rem); margin: 11px 0 15px; }

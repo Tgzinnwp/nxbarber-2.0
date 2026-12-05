@@ -216,6 +216,24 @@ export function advanceGallery(container, target) {
   container.querySelectorAll('.gallery-dots button').forEach((dot,i) => dot.classList.toggle('active', i === index));
 }
 
+export function initGalleryControls(root) {
+  root.addEventListener('click', event => {
+    const target = event.target.closest('button');
+    if (!target) return;
+    const { dataset } = target;
+    const cover = target.closest('[data-gallery]');
+    if (cover && ('coverIndex' in dataset || 'coverStep' in dataset)) {
+      advanceGallery(cover, 'coverIndex' in dataset ? Number(dataset.coverIndex) : Number(cover.dataset.index) + Number(dataset.coverStep));
+    }
+  });
+  root.addEventListener('keydown', event => {
+    const gallery = event.target.closest('[data-gallery]');
+    if (!gallery || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    advanceGallery(gallery,Number(gallery.dataset.index)+(event.key === 'ArrowLeft' ? -1 : 1));
+  });
+}
+
 let toastTimer;
 const notificationTypes = {
   success: ['check','Sucesso.'],

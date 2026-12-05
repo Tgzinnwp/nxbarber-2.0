@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch server/index.mjs --dev",
+    "dev": "node --env-file-if-exists=.env --watch server/index.mjs --dev",
     "start": "node --env-file-if-exists=.env server/index.mjs",
+    "test": "node --test scripts/*.test.mjs",
     "start:hostinger": "node --env-file-if-exists=.env hostinger.cjs",
     "package:discloud": "node scripts/package-discloud.mjs",
     "package:demo": "node scripts/package-discloud.mjs --demo"
@@ -14,6 +15,10 @@
     "node": ">=24"
   },
   "dependencies": {
-    "nodemailer": "10.6.2"
+    "nodemailer": "10.6.3",
+    "pg": "8.23.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.8"
   }
 }

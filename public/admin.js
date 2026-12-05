@@ -32,17 +32,26 @@ let listVersion = 0;
 let detailShop = null;
 let searchTimer;
 
-function login(message = '') {
+function login(message = '', mfa = false) {
   authenticated = false;
   listVersion++;
   if (dialog.open) dialog.close();
   root.removeAttribute('aria-busy');
-  root.innerHTML = `<main class="panel-card admin-login">${brand()}
-    <h1>Administração</h1><form data-login>
-      ${field('Chave administrativa','token','password','','required autocomplete="current-password" maxlength="64"')}
-      <p role="alert">${escape(message)}</p>
-      <button class="btn btn-outline" type="submit">${icon('check',16)} Entrar</button>
-    </form></main>`;
+  root.innerHTML = `<main class="account-layout"><div class="account-image" aria-hidden="true"></div>
+    <div class="account-card">${brand()}
+    <div class="eyebrow"><span></span> Administração</div>
+    <h1>${mfa ? 'Confirme seu acesso' : 'Bem-vindo de volta'}</h1>
+    <p>${mfa ? 'Digite o código da conta NxBarber no Google Authenticator.' : 'Entre com seu usuário e senha para acessar a administração.'}</p>
+    <form data-login="${mfa ? 'verify' : 'login'}">
+      ${mfa ? field('Código de seis dígitos','code','text','','required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"') :
+        field('Usuário','username','text','','required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254"') +
+        field('Senha','password','password','','required autocomplete="current-password" maxlength="128"') +
+        '<button type="button" class="text-link admin-show-password" data-show-password aria-pressed="false">Mostrar senha</button>'}
+      <p class="form-error" role="alert">${escape(message)}</p>
+      <button class="btn btn-primary btn-large" type="submit">${mfa ? 'Confirmar acesso' : 'Entrar'}</button>
+    </form>${mfa ? '<button type="button" class="text-link back-home" data-logout>Voltar ao login</button>' : ''}
+    </div></main>`;
+  root.querySelector(mfa ? '[name="code"]' : '[name="username"]').focus();
 }
 
 function panel() {
@@ -242,9 +251,11 @@ document.addEventListener('submit', async event => {
   feedback.textContent = '';
   try {
     if (target.hasAttribute('data-login')) {
-      target.elements.token.value = '';
-      await api('admin/login',body);
-      panel();
+      const step = target.dataset.login;
+      if (step === 'verify') target.elements.code.value = '';
+      const result = await api('admin/' + step,body);
+      if (result.mfaRequired) login('', true);
+      else if (step === 'verify' && result.ok) panel();
       return;
     }
     const action = target.dataset.action;
@@ -257,7 +268,8 @@ document.addEventListener('submit', async event => {
     toast(result.photosPending ? 'Barbearia excluída. A limpeza de arquivos será retomada automaticamente.' : 'Alteração concluída.',result.photosPending ? 'warning' : 'success');
     await refresh();
   } catch (error) {
-    if (error.status === 401 && authenticated) login('Sessão encerrada. Entre novamente.');
+    if (error.status === 401 && target.dataset.login === 'verify') login(error.message);
+    else if (error.status === 401 && authenticated) login('Sessão encerrada. Entre novamente.');
     else renderNotification(feedback,error.message,error.status === 409 ? 'warning' : 'error');
   } finally {
     restore();
@@ -278,6 +290,13 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('button');
   if (!target) return;
   const { dataset } = target;
+  if ('showPassword' in dataset) {
+    const input = target.form.elements.password;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    target.textContent = show ? 'Ocultar senha' : 'Mostrar senha';
+    target.setAttribute('aria-pressed', String(show));
+  }
   if ('close' in dataset) dialog.close();
   if ('refresh' in dataset) await refresh();
   if ('audit' in dataset) await showAudit();
@@ -310,7 +329,7 @@ root.addEventListener('input', event => {
 try {
   const session = await api('admin/session');
   if (session.authenticated) panel();
-  else login();
+  else login('', session.mfaRequired);
 } catch (error) {
   login(error.message);
 }

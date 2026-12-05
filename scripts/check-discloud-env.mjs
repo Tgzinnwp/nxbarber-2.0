@@ -1,3 +1,4 @@
+import { validAdminConfig } from '../server/admin-credentials.mjs';
 import { appendFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 
@@ -12,6 +13,10 @@ if (!DISCLOUD_TOKEN?.trim()) fail('Configure o secret DISCLOUD_TOKEN no GitHub.'
 if (!NXBARBER_ENV_FILE?.trim()) fail('Configure o secret NXBARBER_ENV_FILE no GitHub.');
 
 const env = parseEnv(NXBARBER_ENV_FILE);
+const database = URL.parse(env.DATABASE_URL || env.SUPABASE_DB_URL || env.POSTGRES_URL || '');
+if (!database || !['postgres:', 'postgresql:'].includes(database.protocol)) {
+  fail('Configure DATABASE_URL com a conexão PostgreSQL no NXBARBER_ENV_FILE.');
+}
 const origin = URL.parse(env.NXBARBER_PUBLIC_URL ?? '');
 if (origin?.protocol !== 'https:' || ![origin.origin, origin.origin + '/'].includes(env.NXBARBER_PUBLIC_URL)) {
   fail('NXBARBER_PUBLIC_URL precisa ser a origem HTTPS do NxBarber.');
@@ -22,8 +27,9 @@ if (!/^(?:sk|rk)_live_[A-Za-z0-9]+$/.test(env.STRIPE_API_KEY ?? '')) {
 if (!/^whsec_[A-Za-z0-9]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '')) {
   fail('STRIPE_WEBHOOK_SECRET precisa ser o segredo do webhook de produção.');
 }
-if (env.NXBARBER_ADMIN_TOKEN_HASH && !/^[a-f0-9]{64}$/.test(env.NXBARBER_ADMIN_TOKEN_HASH)) {
-  fail('NXBARBER_ADMIN_TOKEN_HASH precisa ser um hash SHA-256 hexadecimal de 64 caracteres.');
+const admin = { username:env.NXBARBER_ADMIN_USERNAME, passwordHash:env.NXBARBER_ADMIN_PASSWORD_HASH, totpSecret:env.NXBARBER_ADMIN_TOTP_SECRET };
+if (Object.values(admin).some(Boolean) && !validAdminConfig(admin)) {
+  fail('Confira as três variáveis administrativas geradas com scripts/setup-admin.mjs.');
 }
 const port = env.NXBARBER_PORT || env.PORT;
 if (port && port !== '8080') {

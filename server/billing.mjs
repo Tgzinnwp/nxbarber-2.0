@@ -24,22 +24,22 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
   const catalog = prices ?? (live ? livePrices : {});
   const configured = Boolean(/^(sk|rk)_(live|test)_/.test(key ?? '') && webhookSecret?.startsWith('whsec_'));
   const queues = new Map();
-  const read = db.prepare('SELECT * FROM stripe_billing WHERE shop=?');
-  const account = db.prepare('SELECT email FROM accounts WHERE id=?');
-  const findShop = db.prepare('SELECT id,plan,cycle FROM shops WHERE id=?');
+  const read = db.prepare('SELECT * FROM nxbarber.stripe_billing WHERE shop=?');
+  const account = db.prepare('SELECT email FROM nxbarber.accounts WHERE id=?');
+  const findShop = db.prepare('SELECT id,plan,cycle FROM nxbarber.shops WHERE id=?');
 
-  function access(shop, now = Date.now()) {
-    const status = read.get(shop.id)?.status;
+  async function access(shop, now = Date.now()) {
+    const status = (await read.get(shop.id))?.status;
     const ends = trialEndsAt(shop);
     const remaining = Math.max(0, Math.ceil((ends - now) / day));
     return { status, trialEndsAt:ends, remaining, allowed:localOwner || status === 'active' || remaining > 0 };
   }
 
-  function summary(shop) {
-    const entry = read.get(shop.id);
+  async function summary(shop) {
+    const entry = await read.get(shop.id);
     return {
-      ...access(shop),
-      email:account.get(shop.owner)?.email,
+      ...await access(shop),
+      email:(await account.get(shop.owner))?.email,
       configured:Boolean(configured && catalog[shop.plan]?.[shop.cycle] && !localOwner),
       manage:Boolean(entry?.subscription && !terminal.has(entry.status))
     };
@@ -79,13 +79,13 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
 
   const subscriptionPath = id => 'subscriptions/' + encodeURIComponent(id);
 
-  function applyShopPlan(shopId, plan, cycle) {
-    db.prepare('UPDATE shops SET plan=?, cycle=? WHERE id=?').run(plan, cycle, shopId);
+  async function applyShopPlan(shopId, plan, cycle) {
+    await db.prepare('UPDATE nxbarber.shops SET plan=?, cycle=? WHERE id=?').run(plan, cycle, shopId);
     if (plan === 'starter') {
-      db.prepare(`UPDATE team SET active = (team.id = titular.barber)
-        FROM shop_primary_barbers AS titular
+      await db.prepare(`UPDATE nxbarber.team SET active = CASE WHEN team.id = titular.barber THEN 1 ELSE 0 END
+        FROM nxbarber.shop_primary_barbers AS titular
         WHERE team.shop = ? AND titular.shop = team.shop
-          AND team.active <> (team.id = titular.barber)`).run(shopId);
+          AND team.active <> CASE WHEN team.id = titular.barber THEN 1 ELSE 0 END`).run(shopId);
     }
   }
 
@@ -99,10 +99,10 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
     // A previous subscription can still deliver events after a new Checkout starts.
     if (entry.subscription && entry.subscription !== id && !terminal.has(entry.status)) return;
     const sub = await stripe(subscriptionPath(id) + '?expand%5B%5D=latest_invoice');
-    recordSubscription(entry, id, sub);
+    await recordSubscription(entry, id, sub);
   }
 
-  function recordSubscription(entry, id, sub) {
+  async function recordSubscription(entry, id, sub) {
     if (sub.customer !== entry.customer || sub.livemode !== live) return;
     const item = sub.items?.data;
     if (item?.length !== 1) return;
@@ -112,34 +112,29 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
     const invoice = sub.latest_invoice;
     const pendingFirstPayment = invoice?.billing_reason === 'subscription_create' && invoice.status !== 'paid';
     const status = sub.status === 'active' && pendingFirstPayment ? 'incomplete' : sub.status;
-    db.exec('BEGIN');
-    try {
-      db.prepare('UPDATE stripe_billing SET subscription=?, status=? WHERE shop=?').run(id, status, entry.shop);
-      if (status === 'active') applyShopPlan(entry.shop, selection.plan, selection.cycle);
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+    await db.transaction(async () => {
+      await db.prepare('UPDATE nxbarber.stripe_billing SET subscription=?, status=? WHERE shop=?').run(id, status, entry.shop);
+      if (status === 'active') await applyShopPlan(entry.shop, selection.plan, selection.cycle);
+    });
   }
 
   async function checkout(shopId, origin) {
-    const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(shopId);
+    const shop = await db.prepare('SELECT * FROM nxbarber.shops WHERE id=?').get(shopId);
     if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
-    if (access(shop).remaining) throw new ApiError('A assinatura fica disponível ao fim do teste gratuito.', 409);
+    if ((await access(shop)).remaining) throw new ApiError('A assinatura fica disponível ao fim do teste gratuito.', 409);
     const price = catalog[shop.plan]?.[shop.cycle];
-    const email = account.get(shop.owner)?.email;
+    const email = (await account.get(shop.owner))?.email;
     if (!price || !email) throw new ApiError('A cobrança deste plano está indisponível.', 503);
-    db.prepare('INSERT OR IGNORE INTO stripe_billing (shop) VALUES (?)').run(shop.id);
-    let entry = read.get(shop.id);
+    await db.prepare('INSERT INTO nxbarber.stripe_billing (shop) VALUES (?) ON CONFLICT DO NOTHING').run(shop.id);
+    let entry = await read.get(shop.id);
     if (!entry.customer) {
       const customer = await stripe('customers', { email, name:shop.name }, 'nxbarber-customer-' + shop.id);
-      db.prepare('UPDATE stripe_billing SET customer=? WHERE shop=?').run(customer.id, shop.id);
-      entry = read.get(shop.id);
+      await db.prepare('UPDATE nxbarber.stripe_billing SET customer=? WHERE shop=?').run(customer.id, shop.id);
+      entry = await read.get(shop.id);
     }
     if (entry.subscription && !terminal.has(entry.status)) {
       await syncSubscription(entry, entry.subscription);
-      entry = read.get(shop.id);
+      entry = await read.get(shop.id);
       if (!terminal.has(entry.status)) throw new ApiError('Gerencie sua assinatura existente pelo portal.', 409);
     }
     if (entry.checkout) {
@@ -147,15 +142,15 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
       if (previous.status === 'open') return previous.url;
       if (previous.status === 'complete') {
         await syncSubscription(entry, previous.subscription);
-        if (!terminal.has(read.get(shop.id).status)) {
+        if (!terminal.has((await read.get(shop.id)).status)) {
           throw new ApiError('Já existe uma assinatura para esta barbearia. Atualize o painel.', 409);
         }
       }
     }
     if (entry.checkout || !entry.checkout_key || Date.now() - entry.checkout_started >= day) {
-      db.prepare('UPDATE stripe_billing SET checkout=NULL, checkout_key=?, checkout_started=? WHERE shop=?')
+      await db.prepare('UPDATE nxbarber.stripe_billing SET checkout=NULL, checkout_key=?, checkout_started=? WHERE shop=?')
         .run(randomUUID(), Date.now(), shop.id);
-      entry = read.get(shop.id);
+      entry = await read.get(shop.id);
     }
     const session = await stripe('checkout/sessions', {
       mode:'subscription',
@@ -167,12 +162,12 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
       success_url:origin + '/painel?aba=configuracoes&assinatura=confirmar',
       cancel_url:origin + '/painel?aba=configuracoes'
     }, entry.checkout_key);
-    db.prepare('UPDATE stripe_billing SET checkout=? WHERE shop=?').run(session.id, shop.id);
+    await db.prepare('UPDATE nxbarber.stripe_billing SET checkout=? WHERE shop=?').run(session.id, shop.id);
     return session.url;
   }
 
   async function portal(shop, origin) {
-    const entry = read.get(shop.id);
+    const entry = await read.get(shop.id);
     if (!entry?.customer) throw new ApiError('Ainda não existe uma assinatura para esta barbearia.', 409);
     const session = await stripe('billing_portal/sessions', {
       customer:entry.customer, return_url:origin + '/painel?aba=configuracoes', locale:'pt-BR'
@@ -194,7 +189,7 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
   }
 
   async function platformDetails(shopId) {
-    const entry = read.get(shopId);
+    const entry = await read.get(shopId);
     if (!entry?.customer) return { subscription:null, invoices:[] };
     assertStripeConfigured();
     const [sub, invoices] = await Promise.all([
@@ -211,7 +206,7 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
         dashboardUrl:`https://dashboard.stripe.com/${live ? '' : 'test/'}subscriptions/${encodeURIComponent(sub.id)}`
       } : null,
       canScheduleDiscount:renewalDiscounts,
-      renewal:sub && renewalDiscounts ? db.prepare('SELECT finalize_at AS finalizeAt,percent,applied_at AS appliedAt FROM renewal_discounts WHERE shop=? AND subscription=? AND finalize_at>?')
+      renewal:sub && renewalDiscounts ? await db.prepare('SELECT finalize_at AS "finalizeAt",percent,applied_at AS "appliedAt" FROM nxbarber.renewal_discounts WHERE shop=? AND subscription=? AND finalize_at>?')
         .get(shopId, sub.id, Math.floor(Date.now() / 1000)) ?? null : null,
       invoices:invoices.data.map(invoice => ({
         id:invoice.id, number:invoice.number, status:invoice.status,
@@ -256,7 +251,7 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
       throw new ApiError('Informe uma data futura. O ajuste será feito às 12h de Brasília.');
     }
     const timestamp = +calendarDay / 1000;
-    const pending = db.prepare('SELECT * FROM renewal_discounts WHERE shop=? AND subscription=?').get(shopId,sub.id);
+    const pending = await db.prepare('SELECT * FROM nxbarber.renewal_discounts WHERE shop=? AND subscription=?').get(shopId,sub.id);
     if (pending && pending.finalize_at > Date.now() / 1000) {
       throw new ApiError('Já existe um ajuste pendente para a próxima cobrança.', 409);
     }
@@ -281,7 +276,7 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
     const coupon = await stripe('coupons',{
       name:'Desconto na próxima renovação NxBarber', percent_off:String(discount), duration:'once', max_redemptions:'1'
     });
-    db.prepare(`INSERT INTO renewal_discounts (shop,subscription,cycle_end,finalize_at,coupon,percent)
+    await db.prepare(`INSERT INTO nxbarber.renewal_discounts (shop,subscription,cycle_end,finalize_at,coupon,percent)
       VALUES (?,?,?,?,?,?) ON CONFLICT(shop) DO UPDATE SET subscription=excluded.subscription,cycle_end=excluded.cycle_end,
       finalize_at=excluded.finalize_at,coupon=excluded.coupon,percent=excluded.percent,invoice=NULL,applied_at=NULL`)
       .run(shopId,sub.id,cycleEnd,timestamp,coupon.id,discount);
@@ -289,11 +284,11 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
 
   async function applyRenewalDiscount(entry, subscription, object) {
     if (!renewalDiscounts || !entry || entry.subscription !== subscription || object.billing_reason !== 'subscription_cycle') return;
-    const adjustment = db.prepare('SELECT * FROM renewal_discounts WHERE shop=? AND subscription=?').get(entry.shop,subscription);
+    const adjustment = await db.prepare('SELECT * FROM nxbarber.renewal_discounts WHERE shop=? AND subscription=?').get(entry.shop,subscription);
     if (!adjustment || adjustment.applied_at || (adjustment.invoice && adjustment.invoice !== object.id)) return;
     if (!adjustment.invoice && (!Number.isSafeInteger(object.created) ||
       object.created < adjustment.cycle_end - 300 || object.created > adjustment.cycle_end + day / 1000)) return;
-    db.prepare('UPDATE renewal_discounts SET invoice=? WHERE shop=?').run(object.id,entry.shop);
+    await db.prepare('UPDATE nxbarber.renewal_discounts SET invoice=? WHERE shop=?').run(object.id,entry.shop);
     const invoice = await stripe('invoices/' + encodeURIComponent(object.id));
     const subscriptionId = invoice.parent?.subscription_details?.subscription ?? invoice.subscription;
     if (invoice.customer !== entry.customer || invoice.livemode !== live || subscriptionId !== subscription) {
@@ -313,31 +308,26 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
       fields[`discounts[${existing.length}][coupon]`] = adjustment.coupon;
       await stripe('invoices/' + encodeURIComponent(object.id),fields,'nxbarber-renewal-' + object.id + '-' + adjustment.coupon);
     }
-    db.prepare('UPDATE renewal_discounts SET applied_at=? WHERE shop=?').run(Date.now(),entry.shop);
+    await db.prepare('UPDATE nxbarber.renewal_discounts SET applied_at=? WHERE shop=?').run(Date.now(),entry.shop);
   }
 
   async function managePlatform(shopId, action, body) {
     const { plan, cycle } = body;
     return serial(shopId, async () => {
-      const shop = findShop.get(shopId);
+      const shop = await findShop.get(shopId);
       if (!shop) throw new ApiError('Barbearia não encontrada.', 404);
       if (action === 'plan' && !platformPlans.has(plan)) throw new ApiError('Selecione um plano válido.');
       if (action === 'plan' && cycle !== undefined && !['monthly','annual'].includes(cycle)) throw new ApiError('Selecione uma periodicidade válida.');
-      const entry = read.get(shopId);
+      const entry = await read.get(shopId);
       if (entry?.customer) assertStripeConfigured();
       const sub = await platformSubscription(entry);
       if (action === 'plan' && (!sub || terminal.has(sub.status))) {
         if (shop.plan === plan && (cycle ?? shop.cycle) === shop.cycle) return;
         await closeUnusedCheckout(entry);
-        db.exec('BEGIN');
-        try {
-          applyShopPlan(shop.id, plan, cycle ?? shop.cycle);
-          db.prepare('UPDATE stripe_billing SET checkout=NULL, checkout_key=NULL, checkout_started=NULL WHERE shop=?').run(shop.id);
-          db.exec('COMMIT');
-        } catch (error) {
-          db.exec('ROLLBACK');
-          throw error;
-        }
+        await db.transaction(async () => {
+          await applyShopPlan(shop.id, plan, cycle ?? shop.cycle);
+          await db.prepare('UPDATE nxbarber.stripe_billing SET checkout=NULL, checkout_key=NULL, checkout_started=NULL WHERE shop=?').run(shop.id);
+        });
         return;
       }
       if (!sub || terminal.has(sub.status)) throw new ApiError('A barbearia não tem uma assinatura em andamento.', 409);
@@ -381,15 +371,15 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
         if (!fields) return;
       } else throw new ApiError('Ação de cobrança não encontrada.', 404);
       const updated = await stripe(subscriptionPath(sub.id), { ...fields, 'expand[0]':'latest_invoice' });
-      recordSubscription(entry, sub.id, updated);
+      await recordSubscription(entry, sub.id, updated);
     });
   }
 
   async function removePlatformShop(shopId, remove) {
     return serial(shopId, async () => {
-      if (!findShop.get(shopId)) throw new ApiError('Barbearia não encontrada.', 404);
-      await closeUnusedCheckout(read.get(shopId));
-      remove();
+      if (!await findShop.get(shopId)) throw new ApiError('Barbearia não encontrada.', 404);
+      await closeUnusedCheckout(await read.get(shopId));
+      await remove();
     });
   }
 
@@ -416,15 +406,15 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
       const event = JSON.parse(raw);
       if (event.livemode !== live || !subscriptionEvents.has(event.type)) return send({ ok:true });
       const object = event.data.object;
-      const entry = db.prepare('SELECT shop FROM stripe_billing WHERE customer=?').get(object.customer ?? '');
+      const entry = await db.prepare('SELECT shop FROM nxbarber.stripe_billing WHERE customer=?').get(object.customer ?? '');
       if (!entry) return send({ ok:true });
       const id = event.type.startsWith('customer.subscription.')
         ? object.id
         : object.parent?.subscription_details?.subscription ?? object.subscription;
       if (event.type === 'invoice.created') {
-        if (id) await serial(entry.shop, () => applyRenewalDiscount(read.get(entry.shop), id, object));
+        if (id) await serial(entry.shop, async () => applyRenewalDiscount(await read.get(entry.shop), id, object));
       } else {
-        await serial(entry.shop, () => syncSubscription(read.get(entry.shop), id));
+        await serial(entry.shop, async () => syncSubscription(await read.get(entry.shop), id));
       }
       return send({ ok:true });
     }

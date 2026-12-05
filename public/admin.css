@@ -2,10 +2,11 @@
 .admin-header { border-bottom: 1px solid var(--line); }
 .admin-header .frame { min-height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .admin-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; padding-block: clamp(30px, 6vw, 70px); }
-.admin-main h1, .admin-login h1 { margin: 0; }
-.admin-login { width: min(100% - 32px, 420px); margin: 12vh auto; display: grid; gap: 20px; }
-.admin-login form, .admin-detail form { display: grid; gap: 12px; }
-.admin-login p:empty, .admin-main [role="alert"]:empty, .admin-detail [role="alert"]:empty { display: none; }
+.admin-main h1 { margin: 0; }
+.admin-detail form { display: grid; gap: 12px; }
+.admin-show-password { justify-self: end; }
+.admin-page .account-card input[name="code"] { font-variant-numeric: tabular-nums; letter-spacing: .18em; }
+.admin-page [role="alert"]:empty { display: none; }
 .admin-toolbar, .admin-pagination { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
 .admin-toolbar .field { flex: 1; max-width: 420px; }
 .admin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -63,5 +64,5 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .admin-detail form .btn { width: 100%; min-height: 44px; }
-  .admin-dialog .field :is(input, select, textarea), .admin-toolbar input, .admin-login input { font-size: 1rem; }
+  .admin-dialog .field :is(input, select, textarea), .admin-toolbar input, .admin-page .account-card input { font-size: 1rem; }
 }

@@ -1,0 +1,16 @@
+import { randomBytes } from 'node:crypto';
+import { hashAdminPassword, newAuthenticatorKey } from '../server/admin-credentials.mjs';
+
+const username = process.argv[2]?.trim();
+if (!username || username.length > 254 || /[\r\n]/.test(username)) {
+  console.error('Uso: node scripts/setup-admin.mjs SEU_USUARIO');
+  process.exit(1);
+}
+const password = randomBytes(24).toString('base64url');
+const secret = newAuthenticatorKey();
+console.log('Guarde a senha de login em seu gerenciador de senhas:', password);
+console.log('Copie cada variável para o hPanel:');
+console.log('NXBARBER_ADMIN_USERNAME=' + username);
+console.log('NXBARBER_ADMIN_PASSWORD_HASH=' + await hashAdminPassword(password));
+console.log('NXBARBER_ADMIN_TOTP_SECRET=' + secret);
+console.log('No Google Authenticator, adicione uma chave de configuração baseada em tempo. Use o nome NxBarber e o valor de NXBARBER_ADMIN_TOTP_SECRET.');

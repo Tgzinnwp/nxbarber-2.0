@@ -1,0 +1,9 @@
+# NxBarber
+
+> Sistema de gestão para barbearias. A barbearia compartilha um link para o cliente escolher um profissional, um serviço e um horário. A reserva aparece na agenda do profissional.
+
+## Informações públicas
+
+- [Recursos](https://nxbarber.com/#recursos): agenda online, gestão da equipe, caixa e galeria de cortes.
+- [Planos](https://nxbarber.com/#planos): preços mensais e anuais e limites de profissionais dos planos Starter, Profissional e Business.
+- [Dúvidas frequentes](https://nxbarber.com/#duvidas): como os clientes agendam e como as barbearias gerenciam reservas e fotos.

@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /administracao
+Disallow: /confirmar-email
+Disallow: /painel
+
+Sitemap: https://nxbarber.com/sitemap.xml
