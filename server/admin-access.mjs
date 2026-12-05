@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { decodeAuthenticatorKey, matchingTimeStep, validAdminConfig, verifyAdminPassword } from './admin-credentials.mjs';
+import { adminCredentials, decodeAuthenticatorKey, matchingTimeStep, verifyAdminPassword } from './admin-credentials.mjs';
 import { createRateLimit, tooManyRequests } from './rate-limit.mjs';
 import { ApiError, send } from './responses.mjs';
 
@@ -8,9 +8,11 @@ const sessionSeconds = 8 * 60 * 60;
 const challengeSeconds = 5 * 60;
 
 export function createAdminAccess(db, config) {
-  const enabled = validAdminConfig(config);
-  const secret = enabled ? decodeAuthenticatorKey(config.totpSecret) : null;
-  const scope = digest(JSON.stringify([config.username, config.passwordHash, config.totpSecret]));
+  const { username:owner, passwordHash, totpSecret, invalid } = adminCredentials(config);
+  const enabled = invalid.length === 0;
+  if (!enabled && config.production) console.warn('Administração desativada. Confira no ambiente: ' + invalid.join(', '));
+  const secret = enabled ? decodeAuthenticatorKey(totpSecret) : null;
+  const scope = digest(JSON.stringify([owner, passwordHash, totpSecret]));
   const cookieName = config.production ? '__Host-nxbarber_admin' : 'nxbarber_admin';
   const cookie = (value, seconds) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${config.production ? '; Secure' : ''}`;
   const tokenHash = value => digest(scope + ':' + value);
@@ -42,7 +44,7 @@ export function createAdminAccess(db, config) {
       if (pending >= 2) throw tooManyRequests(slowDown, 2);
       pending++;
       try {
-        if (!await verifyAdminPassword(password, config.passwordHash) || username.trim() !== config.username.trim()) throw invalid();
+        if (!await verifyAdminPassword(password, passwordHash) || username.trim() !== owner) throw invalid();
       } finally {
         pending--;
       }

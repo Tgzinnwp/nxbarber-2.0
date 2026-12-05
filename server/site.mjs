@@ -44,7 +44,12 @@ export function createSite(getAsset, { handleApi, demoOnly = false } = {}) {
       if (pathname === '/index.html') return new Response(null,{status:301,headers:{location:'/'}});
       const adminPage = pathname === '/administracao' || pathname === '/administracao/';
       const confirmationPage = pathname === '/confirmar-email' || pathname === '/confirmar-email/';
-      if ((adminPage && !env?.admin?.enabled) || pathname === '/admin.html') return notFound();
+      if (adminPage && !env?.admin?.enabled) {
+        const response = notFound();
+        response.headers.set('cache-control', 'no-store');
+        return response;
+      }
+      if (pathname === '/admin.html') return notFound();
       const isPage = !pathname.split('/').at(-1).includes('.');
       const page = pathname.replace(/\/+$/,'') || '/';
       if (isPage && !appPages.has(page) && !/^\/b\/[a-z0-9-]+$/.test(page)) return notFound();

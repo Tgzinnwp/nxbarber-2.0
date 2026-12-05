@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 import { testDatabase } from './test-database.mjs';
 import { test } from 'node:test';
-import { hashAdminPassword, matchingTimeStep } from '../server/admin-credentials.mjs';
+import { adminCredentials, hashAdminPassword, matchingTimeStep } from '../server/admin-credentials.mjs';
 import { createAdmin } from '../server/admin.mjs';
 import { handleApi } from '../server/api.mjs';
 import { createBilling } from '../server/billing.mjs';
 
 const origin = 'https://nxbarber.example';
+test('o diagnóstico informa quais variáveis administrativas precisam ser corrigidas', () => {
+  assert.deepEqual(adminCredentials({username:'proprietario', totpSecret:'123456'}).invalid,
+    ['NXBARBER_ADMIN_PASSWORD_HASH', 'NXBARBER_ADMIN_TOTP_SECRET']);
+});
+
 test('o autenticador aceita o vetor público da RFC 6238 em seis dígitos', () => {
   const key = Buffer.from('12345678901234567890');
   assert.equal(matchingTimeStep(key, '287082', 59000), 1);
@@ -79,7 +84,8 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const bits = [...bytes].map(value => value.toString(2).padStart(8, '0')).join('');
     const totpSecret = bits.match(/.{5}/g).map(group => alphabet[parseInt(group, 2)]).join('');
-    const config = {production:true, username, passwordHash:await hashAdminPassword(password), totpSecret, billing, photos};
+    const config = {production:true, username, passwordHash:(await hashAdminPassword(password)) + '\n',
+      totpSecret:totpSecret.toLowerCase().match(/.{4}/g).join(' '), billing, photos};
     const env = {db,billing,auth:{owner:request => request.headers.has('x-tenant') ? 'owner' : null},
       admin:createAdmin(db,config)};
     let adminCookie;

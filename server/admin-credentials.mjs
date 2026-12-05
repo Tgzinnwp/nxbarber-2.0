@@ -15,10 +15,15 @@ export async function hashAdminPassword(password) {
   return salt + ':' + hash.toString('hex');
 }
 
-export function validAdminConfig({ username, passwordHash, totpSecret }) {
-  return typeof username === 'string' && username.length <= 254 && Boolean(username.trim())
-    && /^[a-f0-9]{32}:[a-f0-9]{64}$/.test(passwordHash ?? '')
-    && /^[A-Z2-7]{32}$/.test(totpSecret ?? '');
+export function adminCredentials({ username = '', passwordHash = '', totpSecret = '' }) {
+  username = username.trim();
+  passwordHash = passwordHash.trim().toLowerCase();
+  totpSecret = totpSecret.replace(/\s+/g, '').toUpperCase();
+  const invalid = [];
+  if (!username || username.length > 254 || /[\r\n]/.test(username)) invalid.push('NXBARBER_ADMIN_USERNAME');
+  if (!/^[a-f0-9]{32}:[a-f0-9]{64}$/.test(passwordHash)) invalid.push('NXBARBER_ADMIN_PASSWORD_HASH');
+  if (!/^[A-Z2-7]{32}$/.test(totpSecret)) invalid.push('NXBARBER_ADMIN_TOTP_SECRET');
+  return { username, passwordHash, totpSecret, invalid };
 }
 
 export async function verifyAdminPassword(password, encoded) {

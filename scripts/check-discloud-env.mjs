@@ -1,4 +1,4 @@
-import { validAdminConfig } from '../server/admin-credentials.mjs';
+import { adminCredentials } from '../server/admin-credentials.mjs';
 import { appendFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 
@@ -28,7 +28,7 @@ if (!/^whsec_[A-Za-z0-9]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '')) {
   fail('STRIPE_WEBHOOK_SECRET precisa ser o segredo do webhook de produção.');
 }
 const admin = { username:env.NXBARBER_ADMIN_USERNAME, passwordHash:env.NXBARBER_ADMIN_PASSWORD_HASH, totpSecret:env.NXBARBER_ADMIN_TOTP_SECRET };
-if (Object.values(admin).some(Boolean) && !validAdminConfig(admin)) {
+if (Object.values(admin).some(Boolean) && adminCredentials(admin).invalid.length) {
   fail('Confira as três variáveis administrativas geradas com scripts/setup-admin.mjs.');
 }
 const port = env.NXBARBER_PORT || env.PORT;

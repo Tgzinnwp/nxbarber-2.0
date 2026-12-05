@@ -44,3 +44,13 @@ test('o painel e a demonstração mantêm a aplicação e uma rota inexistente r
   }
   assert.equal((await site.fetch(request('/pagina-inexistente'))).status, 404);
 });
+test('a rota administrativa desativada não armazena o 404 e passa a abrir quando habilitada', async () => {
+  for (const path of ['/administracao', '/administracao/']) {
+    const disabled = await site.fetch(request(path), {admin:{enabled:false}});
+    assert.equal(disabled.status, 404);
+    assert.equal(disabled.headers.get('cache-control'), 'no-store');
+    const enabled = await site.fetch(request(path), {admin:{enabled:true}});
+    assert.equal(enabled.status, 200);
+    assert.match(await enabled.text(), /src="\/admin\.js"/);
+  }
+});
