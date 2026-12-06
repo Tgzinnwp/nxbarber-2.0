@@ -281,10 +281,21 @@ export class ApiError extends Error {
 }
 
 export async function api(path, body) {
-  const options = body === undefined ? {} : { method:'POST', body: body instanceof FormData ? body : JSON.stringify(body) };
+  const controller = body === undefined ? new AbortController() : null;
+  const timeout = controller && setTimeout(() => controller.abort(), 15000);
+  const options = controller ? { signal:controller.signal } : { method:'POST', body: body instanceof FormData ? body : JSON.stringify(body) };
   if (body !== undefined && !(body instanceof FormData)) options.headers = { 'content-type':'application/json' };
-  const response = await fetch('/api/' + path, options);
-  const result = await response.json();
+  let response, result;
+  try {
+    response = await fetch('/api/' + path, options);
+    result = await response.json();
+  } catch (error) {
+    if (controller?.signal.aborted) throw new ApiError('O servidor demorou para responder. Tente novamente.', 504);
+    if (error instanceof SyntaxError) throw new ApiError('O servidor retornou uma resposta inesperada. Tente novamente.', response.status);
+    throw new ApiError('Falha de conexão. Verifique sua internet e tente novamente.', 503);
+  } finally {
+    if (controller) clearTimeout(timeout);
+  }
   if (!response.ok) throw new ApiError(result.error || 'Não foi possível concluir a operação.', response.status);
   return result;
 }

@@ -42,7 +42,7 @@ function login(message = '', mfa = false) {
     <div class="eyebrow"><span></span> Administração</div>
     <h1>${mfa ? 'Confirme seu acesso' : 'Bem-vindo de volta'}</h1>
     <p>${mfa ? 'Digite o código da conta NxBarber no Google Authenticator.' : 'Entre com seu usuário e senha para acessar a administração.'}</p>
-    <form data-login="${mfa ? 'verify' : 'login'}">
+    <form method="post" data-login="${mfa ? 'verify' : 'login'}">
       ${mfa ? field('Código de seis dígitos','code','text','','required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"') :
         field('Usuário','username','text','','required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254"') +
         field('Senha','password','password','','required autocomplete="current-password" maxlength="128"') +

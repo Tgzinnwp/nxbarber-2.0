@@ -44,13 +44,34 @@ test('o painel e a demonstração mantêm a aplicação e uma rota inexistente r
   }
   assert.equal((await site.fetch(request('/pagina-inexistente'))).status, 404);
 });
-test('a rota administrativa desativada não armazena o 404 e passa a abrir quando habilitada', async () => {
+test('cadastro e login entregam conteúdo antes do JavaScript e protegem as páginas de conta contra frames', async () => {
+  for (const [path, title] of [['/cadastro/?plano=starter','Cadastre sua barbearia.'], ['/painel','Acesse seu painel.']]) {
+    const response = await site.fetch(request(path));
+    const html = await response.text();
+    assert.equal(response.status, 200);
+    assert.ok(html.includes('<h1>' + title + '</h1>'));
+    assert.match(html, /role="status"/);
+    assert.match(html, /<noscript>/);
+    assert.match(html, /Recarregar a página/);
+    assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  }
+  const confirmation = await site.fetch(request('/confirmar-email'));
+  assert.match(confirmation.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+});
+
+test('administração indisponível informa o estado sem carregar login e volta a abrir quando habilitada', async () => {
   for (const path of ['/administracao', '/administracao/']) {
     const disabled = await site.fetch(request(path), {admin:{enabled:false}});
-    assert.equal(disabled.status, 404);
+    assert.equal(disabled.status, 503);
     assert.equal(disabled.headers.get('cache-control'), 'no-store');
+    assert.equal(disabled.headers.get('x-robots-tag'), 'noindex');
+    const html = await disabled.text();
+    assert.match(html, /Administração temporariamente indisponível/);
+    assert.doesNotMatch(html, /NXBARBER_|<form\b|src="\/admin\.js"/);
     const enabled = await site.fetch(request(path), {admin:{enabled:true}});
     assert.equal(enabled.status, 200);
     assert.match(await enabled.text(), /src="\/admin\.js"/);
   }
+  const demo = createSite(readPublicAsset, {demoOnly:true});
+  assert.equal((await demo.fetch(request('/administracao'))).status, 404);
 });

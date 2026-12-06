@@ -4,6 +4,7 @@ import { bookingConfirmation, bookingForm, bookingPage, demoData, initBookingSel
 import { agendaSchedule, dashboard, dashboardError, editForm, financePeriod, tabExists } from './dashboard.js';
 import { initPanelCalendar, initPanelMonthPicker } from './panel-calendar.js';
 import { revealOnScroll } from './scroll-reveal.js';
+import { accountEntry } from './account-entry.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -48,7 +49,7 @@ function syncFinanceSubmit(form) {
   submit.disabled = incomplete || submit.getAttribute('aria-busy') === 'true';
 }
 
-const errorScreen = (title, detail) => `<main class="account-layout"><div class="account-card">${brand()}<h1>${title}</h1><p>${html(detail)}</p><a class="btn btn-primary" href="/">Voltar ao início</a></div></main>`;
+const errorScreen = (title, detail, retry = false) => `<main class="account-layout"><div class="account-card">${brand()}<h1>${title}</h1><p>${html(detail)}</p>${retry ? '<a class="btn btn-primary" href="">Tentar novamente</a>' : ''}<a class="text-link" href="/">Voltar ao início</a></div></main>`;
 
 function renderPublicPage(markup) {
   root.innerHTML = markup;
@@ -57,21 +58,15 @@ function renderPublicPage(markup) {
 }
 
 function account() {
-  const isSignup = view === '/cadastro';
+  if (!session.authenticated) return accountEntry(view === '/cadastro', url.search);
   const selectedPlan = plans.find(x=>x.id === url.searchParams.get('plano')) || plans[1];
   const cycle = url.searchParams.get('ciclo') === 'annual' ? 'annual' : 'monthly';
-  const credentials = `<form id="auth-form" data-auth="${isSignup ? 'register' : 'login'}">
-    ${field('E-mail','email','email','','required autocomplete="username" maxlength="254"')}
-    ${isSignup ? '' : field('Senha','password','password','','required autocomplete="current-password" maxlength="128"')}
-    <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary btn-large">${isSignup ? 'Enviar link de confirmação' : 'Entrar'}</button>
-  </form>
-  <a class="text-link back-home" href="${isSignup ? '/painel' + html(url.search) : '/cadastro'}">${isSignup ? 'Já tenho conta' : 'Criar conta'}</a>`;
   return `<main class="account-layout"><div class="account-image" aria-hidden="true"></div><div class="account-card">
     ${brand()}
-    <div class="eyebrow"><span></span> ${isSignup ? 'Primeiros passos' : 'Área do barbeiro'}</div>
-    <h1>${isSignup ? 'Cadastre sua barbearia.' : 'Acesse seu painel.'}</h1>
-    <p>${isSignup && !session.authenticated ? 'Confirme seu e-mail para definir uma senha e cadastrar sua barbearia.' : isSignup ? 'Configure seu espaço e ganhe uma página de agendamento para compartilhar com seus clientes.' : 'Entre na sua conta para acessar sua agenda, equipe e financeiro.'}</p>
-    ${session.authenticated ? `<form id="signup-form">
+    <div class="eyebrow"><span></span> Primeiros passos</div>
+    <h1>Cadastre sua barbearia.</h1>
+    <p>Configure seu espaço e ganhe uma página de agendamento para compartilhar com seus clientes.</p>
+    <form method="post" id="signup-form">
       ${field('Nome da barbearia','name','text','','required maxlength="70" placeholder="Ex. Estúdio NX"')}
       ${field('Nome do barbeiro titular','barber','text','','required maxlength="100"')}
       ${responsibleInputs()}
@@ -80,8 +75,8 @@ function account() {
       <div class="form-grid">${select('Plano','plan',plans.map(x=>[x.id,x.name]),selectedPlan.id)}${select('Período','cycle',[['monthly','Mensal'],['annual','Anual']],cycle)}</div>
       <p class="account-offer" data-planned-price>14 dias de teste · ${cash(cycle === 'annual' ? selectedPlan.year : selectedPlan.month)} / ${cycle === 'annual' ? 'ano' : 'mês'}</p>
       <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary btn-large">Criar minha barbearia</button>
-    </form>` : credentials}
-    <div class="account-links"><a class="text-link back-home" href="/">${icon('left',15)} Voltar ao início</a>${session.authenticated ? '<button class="text-link back-home" type="button" data-signout>Sair</button>' : ''}</div>
+    </form>
+    <div class="account-links"><a class="text-link back-home" href="/">${icon('left',15)} Voltar ao início</a><button class="text-link back-home" type="button" data-signout>Sair</button></div>
   </div></main>`;
 }
 
@@ -90,7 +85,7 @@ function confirmationPage() {
   return `<main class="account-layout"><div class="account-image" aria-hidden="true"></div><div class="account-card">
     ${brand()}<h1>Confirme seu e-mail.</h1>
     ${hasToken ? `<p>Defina uma senha de pelo menos 12 caracteres para ativar sua conta.</p>
-      <form id="auth-form" data-auth="confirm-email">
+      <form method="post" id="auth-form" data-auth="confirm-email">
         ${field('Senha','password','password','','required autocomplete="new-password" minlength="12" maxlength="128"')}
         <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary btn-large">Confirmar e continuar</button>
       </form>` : '<p>Abra o link recebido por e-mail ou solicite um novo.</p>'}
@@ -143,7 +138,7 @@ async function startPage() {
   } catch (error) {
     root.innerHTML = inDashboard
       ? dashboardError(state.tab,'Não foi possível carregar os dados do painel.')
-      : errorScreen('Não foi possível abrir a página.',error.message);
+      : errorScreen('Não foi possível abrir a página.',error.message,true);
   }
 }
 

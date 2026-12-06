@@ -101,6 +101,10 @@ O proprietário entra em `/administracao` com usuário e senha e confirma um có
 4. Entre em `/administracao` com o usuário e a senha gerada e confirme o código do aplicativo. A etapa de confirmação expira em cinco minutos ou após cinco tentativas. Depois de confirmado, o código já utilizado não pode abrir outra sessão.
 5. Para recuperar o acesso se perder o autenticador e sua cópia de recuperação, repita a configuração em um terminal privado e substitua as três variáveis no hPanel. A troca invalida sessões administrativas anteriores.
 
+Se os logs indicarem que apenas `NXBARBER_ADMIN_PASSWORD_HASH` está inválida, execute `node scripts/setup-admin.mjs --hash-senha` na raiz do projeto. Digite sua senha no terminal privado. Copie a última linha inteira para o valor dessa variável no hPanel e reinicie o aplicativo. O valor contém 32 caracteres hexadecimais, dois-pontos e mais 64 caracteres hexadecimais. O usuário e o Google Authenticator atuais continuam válidos.
+
+Quando o Security Advisor do Supabase apontar permissões de `anon` e `authenticated` sobre `public.rls_auto_enable()`, execute [o SQL de restrição do gatilho](scripts/supabase-restrict-rls-trigger.sql) no SQL Editor do projeto NxBarber como proprietário da função. O script preserva o gatilho e pode ser reaplicado. Em seguida, atualize o Security Advisor.
+
 O painel atualiza a lista de barbearias a cada cinco segundos e registra as ações no histórico administrativo. Pausar ou suspender uma barbearia bloqueia o painel e novas reservas. O controle de cobrança é separado e oferece consulta a faturas, pausa e retomada de cobranças futuras, além de cancelamento ao fim do ciclo ou sua reversão. A troca de plano mantém a periodicidade e aplica o novo preço no próximo ciclo.
 
 Para executar ações de cobrança a partir do painel, a chave restrita da Stripe precisa de **Subscriptions: Write** e **Invoices: Read**. O restante das permissões da integração permanece conforme a seção de cobrança. [Permissões das chaves da Stripe](https://docs.stripe.com/keys#limit-access).

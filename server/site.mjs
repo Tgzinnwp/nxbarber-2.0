@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { landing } from '../public/marketing.js';
+import { accountEntry } from '../public/account-entry.js';
 
 const mimeTypes = {
   '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8',
@@ -42,16 +43,13 @@ export function createSite(getAsset, { handleApi, demoOnly = false } = {}) {
       if (pathname.startsWith('/api/')) return handleApi ? handleApi(request, env) : notFound();
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, {status:405});
       if (pathname === '/index.html') return new Response(null,{status:301,headers:{location:'/'}});
-      const adminPage = pathname === '/administracao' || pathname === '/administracao/';
-      const confirmationPage = pathname === '/confirmar-email' || pathname === '/confirmar-email/';
-      if (adminPage && !env?.admin?.enabled) {
-        const response = notFound();
-        response.headers.set('cache-control', 'no-store');
-        return response;
-      }
+      const page = pathname.replace(/\/+$/,'') || '/';
+      const adminPage = page === '/administracao';
+      const adminUnavailable = adminPage && !env?.admin?.enabled;
+      const confirmationPage = page === '/confirmar-email';
+      const accountPage = page === '/cadastro' || page === '/painel';
       if (pathname === '/admin.html') return notFound();
       const isPage = !pathname.split('/').at(-1).includes('.');
-      const page = pathname.replace(/\/+$/,'') || '/';
       if (isPage && !appPages.has(page) && !/^\/b\/[a-z0-9-]+$/.test(page)) return notFound();
       if (demoOnly && isPage) {
         if (page === '/painel' || page === '/cadastro') {
@@ -62,17 +60,24 @@ export function createSite(getAsset, { handleApi, demoOnly = false } = {}) {
       const asset = await getAsset(adminPage ? '/admin.html' : isPage ? '/index.html' : pathname);
       if (!asset) return notFound();
       let body = asset.body;
-      if (page === '/' && request.method === 'GET') {
+      if (adminUnavailable && request.method === 'GET') {
+        body = body.toString().replace('<div id="admin-root" aria-busy="true"></div>',
+          '<main class="account-layout"><div class="account-card"><h1>Administração temporariamente indisponível.</h1><p>Tente acessar novamente mais tarde.</p><a class="text-link" href="/">Voltar ao início</a></div></main>')
+          .replace('<script type="module" src="/admin.js"></script>', '');
+      } else if (accountPage && request.method === 'GET') {
+        body = body.toString().replace('<div id="app"></div>', () => '<div id="app">' + accountEntry(page === '/cadastro', '', true) + '</div>');
+      } else if (page === '/' && request.method === 'GET') {
         body = body.toString().replace('</head>', homeHead + '</head>')
           .replace('src="/app.js"', 'src="/home.js"')
           .replace('<div id="app"></div>', () => '<div id="app">' + landing(demoOnly) + '</div>');
         if (demoOnly) body = body.replace('<html lang="pt-BR">','<html lang="pt-BR" data-demo-only>');
       }
       return new Response(request.method === 'HEAD' ? null : body, {
+        status:adminUnavailable ? 503 : 200,
         headers: {
           ...security,
           ...(demoOnly || (appPages.has(page) && page !== '/') || page === '/b/estudio-nx' ? { 'x-robots-tag':'noindex' } : {}),
-          ...(adminPage ? { 'content-security-policy':security['content-security-policy'] + "; frame-ancestors 'none'" } : {}),
+          ...(adminPage || accountPage || confirmationPage ? { 'content-security-policy':security['content-security-policy'] + "; frame-ancestors 'none'" } : {}),
           ...(confirmationPage ? { 'referrer-policy':'no-referrer' } : {}),
           'content-type': asset.type,
           'cache-control': adminPage || confirmationPage ? 'no-store' : isPage || demoOnly || env?.local ? 'no-cache' : 'public, max-age=300'
