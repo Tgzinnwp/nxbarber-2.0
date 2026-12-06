@@ -29,7 +29,8 @@ const uploads = join(directory,'photos');
 await mkdir(uploads,{recursive:true});
 const db = await openDatabase();
 const mail = await createVerificationMailer({
-  local, directory, smtpUrl:process.env.NXBARBER_SMTP_URL, from:process.env.NXBARBER_MAIL_FROM
+  local, directory, smtpUrl:process.env.NXBARBER_SMTP_URL,
+  smtpPassword:process.env.NXBARBER_SMTP_PASSWORD, from:process.env.NXBARBER_MAIL_FROM
 });
 const auth = createAuth(db,{production:!local,localOwner,publicUrl,mail});
 if (mail) {

@@ -45,7 +45,8 @@ O NxBarber roda como uma aplicação web Node.js com PostgreSQL. Na inicializaç
    | `DATABASE_URL` | URI de conexão iniciada por `postgresql://` ou `postgres://`. O servidor também reconhece `SUPABASE_DB_URL` e `POSTGRES_URL` contendo a URI completa. |
    | `DATABASE_SSL_CA` | Opcional. O aplicativo já inclui a CA pública do Supabase para o Session pooler e a conexão direta. Para usar outra CA, cole o certificado PEM completo. Um valor explícito substitui a seleção automática. |
    | `NXBARBER_DATA_DIR` | `~/nxbarber-data`. O servidor cria a pasta privada da galeria na primeira inicialização. Mantenha esse valor em cada publicação. |
-   | `NXBARBER_SMTP_URL` e `NXBARBER_MAIL_FROM` | URL SMTP autenticada (`smtps://` ou `smtp://` com STARTTLS) e remetente autorizado. São necessárias para confirmar novos cadastros. |
+   | `NXBARBER_SMTP_PASSWORD` | Senha da caixa `suporte@nxbarber.com`. Cole o valor diretamente no hPanel. Com essa variável, o servidor autentica nessa caixa e envia por `smtp.hostinger.com` na porta 465 com TLS. |
+   | `NXBARBER_SMTP_URL` e `NXBARBER_MAIL_FROM` | Alternativa para outro servidor de e-mail. É usada quando `NXBARBER_SMTP_PASSWORD` está ausente. Aceita `smtps://` ou `smtp://` com STARTTLS. O remetente padrão é `suporte@nxbarber.com`. |
    | `STRIPE_API_KEY` e `STRIPE_WEBHOOK_SECRET` | Chave da conta Stripe e segredo do destino que entrega eventos em `https://SEU-DOMINIO/api/stripe/webhook`. Confira os eventos e as permissões em **Assinaturas NxBarber**. |
    | `NXBARBER_ADMIN_USERNAME`, `NXBARBER_ADMIN_PASSWORD_HASH` e `NXBARBER_ADMIN_TOTP_SECRET` | Usuário, hash da senha e chave do Google Authenticator para habilitar `/administracao`. Veja **Área administrativa**. |
    | `NXBARBER_TRUSTED_PROXIES` | Se a hospedagem confirmar os IPs ou redes dos proxies que encaminham o IP do cliente, informe-os separados por vírgula. Sem essa configuração, clientes atrás do mesmo proxy compartilham os limites de tentativas. |

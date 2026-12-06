@@ -58,8 +58,11 @@ export function createEmailVerification(db, { publicUrl, mail }) {
               await mail({ email, link:link.href });
             }
             await finish.run(email, hash);
-          } catch {
-            console.error('Falha no envio de confirmação do NxBarber. O envio será tentado novamente.');
+          } catch (error) {
+            const codes = ['EAUTH','ECONNECTION','EDNS','ETIMEDOUT','ESOCKET','ETLS','EENVELOPE','EMESSAGE'];
+            const code = codes.includes(error?.code) ? error.code : 'INDEFINIDO';
+            const status = Number.isInteger(error?.responseCode) ? ' ' + error.responseCode : '';
+            console.error(`Falha no envio de confirmação do NxBarber (${code}${status}). O envio será tentado novamente.`);
           }
         }
       } finally {
