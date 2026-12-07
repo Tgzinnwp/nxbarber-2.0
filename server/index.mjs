@@ -42,6 +42,7 @@ const billing = createBilling(db, {
   localOwner,
   key:process.env.STRIPE_API_KEY,
   webhookSecret:process.env.STRIPE_WEBHOOK_SECRET,
+  portalConfiguration:process.env.NXBARBER_STRIPE_PORTAL_CONFIG,
   renewalDiscounts:process.env.NXBARBER_RENEWAL_DISCOUNTS === '1',
   prices:process.env.NXBARBER_STRIPE_PRICES ? JSON.parse(process.env.NXBARBER_STRIPE_PRICES) : undefined
 });

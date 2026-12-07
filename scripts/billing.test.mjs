@@ -24,6 +24,34 @@ function stripeEvent(type, valid = true) {
   });
 }
 
+test('o portal usa o perfil NxBarber em produção e respeita a configuração do ambiente de teste', async t => {
+  const db = await testDatabase();
+  t.after(() => db.close());
+  await db.exec(`
+    INSERT INTO nxbarber.shops (id,owner,name,slug,plan,cycle,created)
+      VALUES ('portal','titular','Teste','teste','starter','monthly',0);
+    INSERT INTO nxbarber.stripe_billing (shop,customer) VALUES ('portal','cus_fixture');
+  `);
+  const cases = [
+    ['live', undefined, 'bpc_1Uk48yD2dkHN8n8Z18Bt9MES'],
+    ['test', undefined, null],
+    ['test', 'bpc_sandbox_fixture', 'bpc_sandbox_fixture']
+  ];
+  for (const [mode, portalConfiguration, expected] of cases) {
+    const billing = createBilling(db, {
+      key:`rk_${mode}_fixture`, webhookSecret:secret, portalConfiguration,
+      request:async (url, { body }) => {
+        assert.equal(url, 'https://api.stripe.com/v1/billing_portal/sessions');
+        assert.equal(body.get('configuration'), expected);
+        assert.equal(body.get('customer'), 'cus_fixture');
+        assert.equal(body.get('return_url'), origin + '/painel?aba=configuracoes');
+        return Response.json({url:'https://billing.stripe.com/fixture'});
+      }
+    });
+    assert.deepEqual(await (await billing.start({id:'portal'}, 'portal', origin)).json(), {url:'https://billing.stripe.com/fixture'});
+  }
+});
+
 for (const [plan, cycles] of Object.entries(prices)) {
   for (const [cycle, price] of Object.entries(cycles)) {
     test(`${plan} ${cycle}: prazo de 14 dias, e-mail e eventos de cobrança`, async () => {

@@ -7,6 +7,7 @@ const livePrices = {
   profissional: { monthly:'price_1UekShD2dkHN8n8ZVPU5Puts', annual:'price_1Uf19rD2dkHN8n8ZAaKYOk1I' },
   business: { monthly:'price_1UekShD2dkHN8n8Z57Rf7mtI', annual:'price_1Uf19yD2dkHN8n8ZyfaC3dPt' }
 };
+const livePortalConfiguration = 'bpc_1Uk48yD2dkHN8n8Z18Bt9MES';
 const terminal = new Set(['canceled', 'incomplete_expired']);
 const platformPlans = new Set(['starter', 'profissional', 'business']);
 const subscriptionEvents = new Set([
@@ -19,9 +20,10 @@ export function trialEndsAt(shop) {
   return shop.created + 14 * day;
 }
 
-export function createBilling(db, { localOwner, key, webhookSecret, prices, renewalDiscounts = false, request = fetch }) {
+export function createBilling(db, { localOwner, key, webhookSecret, prices, portalConfiguration, renewalDiscounts = false, request = fetch }) {
   const live = /^(sk|rk)_live_/.test(key ?? '');
   const catalog = prices ?? (live ? livePrices : {});
+  const portalConfig = portalConfiguration || (live ? livePortalConfiguration : undefined);
   const configured = Boolean(/^(sk|rk)_(live|test)_/.test(key ?? '') && webhookSecret?.startsWith('whsec_'));
   const queues = new Map();
   const read = db.prepare('SELECT * FROM nxbarber.stripe_billing WHERE shop=?');
@@ -170,7 +172,8 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, rene
     const entry = await read.get(shop.id);
     if (!entry?.customer) throw new ApiError('Ainda não existe uma assinatura para esta barbearia.', 409);
     const session = await stripe('billing_portal/sessions', {
-      customer:entry.customer, return_url:origin + '/painel?aba=configuracoes', locale:'pt-BR'
+      customer:entry.customer, return_url:origin + '/painel?aba=configuracoes', locale:'pt-BR',
+      ...(portalConfig ? { configuration:portalConfig } : {})
     });
     return session.url;
   }

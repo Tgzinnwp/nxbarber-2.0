@@ -72,13 +72,14 @@ Para habilitar novos cadastros em produção, adicione `NXBARBER_SMTP_URL` e `NX
 O cadastro da barbearia inicia 14 dias de acesso sem cartão nos planos Starter, Profissional e Business, tanto no mensal quanto no anual. A partir do fim do teste, o painel oferece o Checkout. O acesso ao painel e a novas reservas volta após a Stripe confirmar o pagamento. Cobranças e faturas usam o e-mail da conta proprietária.
 
 1. Na conta Stripe **NxSystems**, em modo de produção, abra **Workbench → API keys → Create restricted key**. Dê permissão de escrita a **Customers**, **Checkout Sessions** e **Customer Portal** e leitura a **Subscriptions** e **Invoices**. Salve a chave `rk_live_…` como `STRIPE_API_KEY`. O código já contém os seis IDs de preço de produção. [Chaves de API da Stripe](https://docs.stripe.com/keys).
-2. Em **Workbench → Webhooks**, adicione um destino HTTPS para eventos da própria conta, com payload **Snapshot**. Use a origem atribuída ao NxBarber seguida de `/api/stripe/webhook` e copie o segredo de assinatura `whsec_…` desse destino para `STRIPE_WEBHOOK_SECRET`. [Configuração de webhooks](https://docs.stripe.com/webhooks).
+2. Em **Workbench → Webhooks**, abra o destino do NxBarber. A URL de produção é `https://nxbarber.com/api/stripe/webhook`, com eventos da própria conta e payload **Snapshot**. Configure o segredo de assinatura desse destino em `STRIPE_WEBHOOK_SECRET` no hPanel. [Configuração de webhooks](https://docs.stripe.com/webhooks).
 
    - `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`
    - `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`
-   - `invoice.paid`, `invoice.payment_failed`
+   - `invoice.created`, `invoice.paid`, `invoice.payment_failed`
 
-3. No **Portal do Cliente** de produção, salve a configuração com histórico de faturas e atualização da forma de pagamento habilitados. Deixe a edição de e-mail desativada para preservar o vínculo com a conta do NxBarber. Se habilitar recibos e avisos de pagamento, essas preferências se aplicam à conta Stripe inteira. [Configuração do Portal do Cliente](https://docs.stripe.com/customer-management/configure-portal) · [E-mails da Stripe](https://dashboard.stripe.com/settings/emails).
+3. O **Portal do Cliente** usa o perfil NxBarber de produção para exibir faturas, atualizar o meio de pagamento e cancelar ao fim do período pago. Para usar outro perfil, defina `NXBARBER_STRIPE_PORTAL_CONFIG` com o ID `bpc_…` do mesmo ambiente da chave. Em sandbox, se essa variável estiver ausente, a Stripe usa o perfil padrão da sandbox. [Configuração do Portal do Cliente](https://docs.stripe.com/customer-management/configure-portal).
+   Na Hostinger, use as variáveis da seção de hospedagem acima, com `NXBARBER_PUBLIC_URL=https://nxbarber.com`. Os passos 4 e 5 abaixo são específicos de implantação na Discloud.
 4. Preencha `NXBARBER_ENV_FILE` nos **Secrets** do GitHub com as variáveis abaixo. Substitua o domínio de exemplo pela origem HTTPS da aplicação, sem caminho. Se já existir um `.env` na Discloud, inclua nele todas as variáveis que precisam ser preservadas, pois a Action substitui o arquivo de produção. Mantenha as chaves no campo protegido do GitHub. [Arquivo de ambiente na Discloud](https://docs.discloud.com/faq/general-questions/.env-file).
 
    ```dotenv
