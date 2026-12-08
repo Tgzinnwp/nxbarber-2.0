@@ -1,6 +1,5 @@
 const path = require('node:path');
 const { homedir } = require('node:os');
-const { mkdirSync } = require('node:fs');
 
 if (!process.env.NXBARBER_PUBLIC_URL?.trim()) {
   throw new Error('Defina NXBARBER_PUBLIC_URL com a origem HTTPS do NxBarber no hPanel.');
@@ -18,10 +17,6 @@ if (!outsideProject || absolute.split(path.sep).some(part => ['hbuilds', 'public
   throw new Error('Use uma pasta de dados privada fora do projeto, de hbuilds e de public_html.');
 }
 
-mkdirSync(absolute, { recursive: true, mode: 0o700 });
 process.env.NXBARBER_DATA_DIR = absolute;
 process.env.NXBARBER_PORT = process.env.PORT || '3000';
-import('./server/index.mjs').catch(error => {
-  console.error(error);
-  process.exit(1);
-});
+require('./server/start.cjs')();

@@ -1,0 +1,127 @@
+import { createBookingVerification } from './booking-verification.mjs';
+import { mkdir, open, stat, unlink, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { openDatabase } from './database.mjs';
+import { createSite, readPublicAsset } from './site.mjs';
+import { handleApi } from './api.mjs';
+import { createAuth } from './auth.mjs';
+import { createAdmin } from './admin.mjs';
+import { createBilling } from './billing.mjs';
+import { ApiError, send } from './responses.mjs';
+import { createClientSource } from './client-source.mjs';
+import { measureExistingPhotos } from './gallery.mjs';
+import { createVerificationMailer } from './verification-mail.mjs';
+
+export async function createRequestHandler({local,port}) {
+  const localOwner = local && !process.argv.includes('--accounts');
+  const publicUrl = new URL(local ? 'http://localhost:' + port : process.env.NXBARBER_PUBLIC_URL || 'https://nxbarber.discloud.app');
+  if (!local && (publicUrl.protocol !== 'https:' || publicUrl.username || publicUrl.password || publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash)) {
+    throw new Error('NXBARBER_PUBLIC_URL deve ser a origem HTTPS do site.');
+  }
+  const clientSource = createClientSource(local ? undefined : process.env.NXBARBER_TRUSTED_PROXIES);
+
+  const directory = resolve(process.env.NXBARBER_DATA_DIR || (local ? '.local' : 'data'));
+  const uploads = join(directory,'photos');
+  await mkdir(directory,{recursive:true,mode:0o700});
+  await mkdir(uploads,{recursive:true});
+  const db = await openDatabase();
+  const mail = await createVerificationMailer({
+    local, directory, smtpUrl:process.env.NXBARBER_SMTP_URL,
+    smtpPassword:process.env.NXBARBER_SMTP_PASSWORD, from:process.env.NXBARBER_MAIL_FROM
+  });
+  const auth = createAuth(db,{production:!local,localOwner,publicUrl,mail});
+  if (mail) {
+    const sendVerificationEmails = () => void auth.deliverVerificationEmails().catch(() => console.error('Falha ao processar confirmações de e-mail.'));
+    sendVerificationEmails();
+    setInterval(sendVerificationEmails, 1000).unref();
+  }
+  const billing = createBilling(db, {
+    localOwner,
+    key:process.env.STRIPE_API_KEY,
+    webhookSecret:process.env.STRIPE_WEBHOOK_SECRET,
+    portalConfiguration:process.env.NXBARBER_STRIPE_PORTAL_CONFIG,
+    renewalDiscounts:process.env.NXBARBER_RENEWAL_DISCOUNTS === '1',
+    prices:process.env.NXBARBER_STRIPE_PRICES ? JSON.parse(process.env.NXBARBER_STRIPE_PRICES) : undefined
+  });
+  const photoWrites = new Map();
+  const photos = {
+    async put(key, body) {
+      const pending = body.arrayBuffer().then(bytes => writeFile(join(uploads,key),new Uint8Array(bytes),{flag:'wx'}));
+      photoWrites.set(key,pending);
+      try {
+        await pending;
+      } finally {
+        photoWrites.delete(key);
+      }
+    },
+    async size(key) {
+      const file = await stat(join(uploads,key)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      return file?.size ?? 0;
+    },
+    async get(key) {
+      try {
+        const file = await open(join(uploads,key),'r');
+        return { body:Readable.toWeb(file.createReadStream()) };
+      } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      }
+    },
+    async delete(key) {
+      const pending = photoWrites.get(key);
+      if (pending) await pending.catch(() => {});
+      await unlink(join(uploads,key)).catch(error=>{ if (error.code !== 'ENOENT') throw error; });
+    }
+  };
+  await measureExistingPhotos(db,photos);
+  const admin = createAdmin(db, {
+    username:process.env.NXBARBER_ADMIN_USERNAME, passwordHash:process.env.NXBARBER_ADMIN_PASSWORD_HASH,
+    totpSecret:process.env.NXBARBER_ADMIN_TOTP_SECRET, production:!local, billing, photos, mail, publicUrl
+  });
+  const cleanupAdminPhotos = () => void admin.cleanPhotos().catch(error => console.error('Limpeza de fotos pendentes:',error.message));
+  cleanupAdminPhotos();
+  setInterval(cleanupAdminPhotos, 5 * 60 * 1000).unref();
+  const phoneVerification = createBookingVerification(db,process.env);
+  const site = createSite(readPublicAsset,{handleApi});
+  return async function handleRequest(req,res) {
+    const headers = new Headers(req.headers);
+    const devHost = headers.get('host');
+    if (local && devHost !== '127.0.0.1:' + port && devHost !== 'localhost:' + port) {
+      res.writeHead(403).end();
+      return;
+    }
+    const options = {method:req.method,headers};
+    try {
+      const origin = local ? 'http://' + devHost : publicUrl.origin;
+      const url = new URL(origin + req.url);
+      const limit = url.pathname === '/api/gallery/upload' ? 4200000 : url.pathname === '/api/stripe/webhook' ? 1048576 : 32768;
+      let response;
+      if (Number(headers.get('content-length')) > limit) {
+        response = send({error:'O conteúdo enviado excede o tamanho permitido.'},413);
+      } else {
+        if (!['GET','HEAD'].includes(req.method)) {
+          let size = 0;
+          options.body = Readable.toWeb(req).pipeThrough(new TransformStream({
+            transform(chunk, controller) {
+              size += chunk.byteLength;
+              if (size > limit) throw new ApiError('O conteúdo enviado excede o tamanho permitido.',413);
+              controller.enqueue(chunk);
+            }
+          }));
+          options.duplex = 'half';
+        }
+        const source = clientSource(req.socket.remoteAddress,headers.get('x-forwarded-for'));
+        response = await site.fetch(new Request(url,options),{db,photos,auth,billing,admin,local,source,phoneVerification});
+      }
+      res.writeHead(response.status,Object.fromEntries(response.headers));
+      if (response.body) await pipeline(Readable.fromWeb(response.body),res);
+      else res.end();
+    } catch (error) {
+      console.error('Falha ao processar a requisição',error?.name,error?.code);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    }
+  };
+}
