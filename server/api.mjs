@@ -1,7 +1,7 @@
 import { ApiError, send } from './responses.mjs';
 import { clean, required, integer, shopSlug, responsibleFields, readResponsible, writeResponsible, updateShopProfile } from './shop-profile.mjs';
 import { createRateLimit } from './rate-limit.mjs';
-import { deletePhoto, savePhoto } from './gallery.mjs';
+import { deletePhoto, publicImage, savePhoto } from './gallery.mjs';
 
 const plans = { starter: 1, profissional: 5, business: 15 };
 const teamHasCapacity = `(SELECT count(*) FROM nxbarber.team WHERE shop=? AND active=1) <
@@ -50,15 +50,48 @@ async function getShop(db, slug) {
   return shop;
 }
 
-async function readShop(db, shop, publicOnly = false) {
-  const [team, services, photos, bookings, ledger] = await Promise.all([
+async function dashboardPeriod(db, shop, params) {
+  const tab = params.get('tab') || 'inicio';
+  const finance = shop.plan !== 'starter' && ['inicio','financeiro'].includes(tab);
+  if (!finance && !['agenda','inicio'].includes(tab)) return { bookings:[],ledger:[] };
+  const day = tab === 'inicio' ? today() : validDay((tab === 'financeiro' ? (params.get('month') || today().slice(0,7)) + '-01' : params.get('day')) || today());
+  const shift = n => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0,10);
+  const month = day.slice(0,7);
+  const weekDay = (new Date(day).getUTCDay()+6)%7;
+  const start = tab === 'agenda' ? shift(-weekDay) : (tab === 'inicio' && shift(-6) < month+'-01' ? shift(-6) : month+'-01');
+  const end = tab === 'agenda' ? shift(6-weekDay) : month+'-31';
+  const bookings = await all(db,`SELECT id,barber,service,day,start,status,
+    CASE WHEN day=? OR ?='financeiro' OR ?='agenda' THEN name ELSE '' END AS name,
+    price,${finance ? 'commission' : '0 AS commission'} FROM nxbarber.bookings
+    WHERE shop=? AND day BETWEEN ? AND ? AND ((?='inicio' AND day=?) OR ?='agenda' OR (? AND status='completed')) ORDER BY day DESC,start`,
+    day,tab,tab,shop.id,start,end,tab,day,tab,finance);
+  const ledger = finance ? await all(db,`SELECT day,kind,amount,CASE WHEN ?='financeiro' THEN title ELSE '' END AS title
+    FROM nxbarber.ledger WHERE shop=? AND day BETWEEN ? AND ? ORDER BY day DESC,id`,tab,shop.id,start,end) : [];
+  return {bookings,ledger};
+}
+
+async function clientDirectory(db,shop,params) {
+  const page = integer(params.get('page') || 1,1,1000000);
+  const search = clean(params.get('search'),100).toLowerCase();
+  const rows = await all(db,`WITH visits AS (
+    SELECT name,phone,day,coalesce(nullif(phone,''),lower(name)) AS customer,
+      row_number() OVER (PARTITION BY coalesce(nullif(phone,''),lower(name)) ORDER BY day DESC,start DESC,id DESC) AS recent,
+      count(*) FILTER (WHERE status='completed') OVER (PARTITION BY coalesce(nullif(phone,''),lower(name))) AS count,
+      sum(CASE WHEN status='completed' THEN price ELSE 0 END) OVER (PARTITION BY coalesce(nullif(phone,''),lower(name))) AS spent
+    FROM nxbarber.bookings WHERE shop=?)
+    SELECT name,phone,day,count,spent FROM visits WHERE recent=1 AND strpos(lower(name || ' ' || phone),?)>0
+    ORDER BY day DESC,customer LIMIT 51 OFFSET ?`,shop,search,(page-1)*50);
+  return {clients:rows.slice(0,50),nextPage:rows.length>50};
+}
+
+async function readShop(db, shop, publicOnly = false, params = new URLSearchParams()) {
+  const [team, services, photos, period] = await Promise.all([
     all(db, publicOnly ? 'SELECT id,name,title FROM nxbarber.team WHERE shop=? AND active=1 ORDER BY name' : 'SELECT * FROM nxbarber.team WHERE shop=? ORDER BY active DESC,name', shop.id),
     all(db, 'SELECT id,name,duration,price,active FROM nxbarber.services WHERE shop=? ' + (publicOnly ? 'AND active=1 ' : '') + 'ORDER BY active DESC, name', shop.id),
     all(db, 'SELECT id,title FROM nxbarber.photos WHERE shop=? ORDER BY created DESC', shop.id),
-    publicOnly ? [] : all(db, 'SELECT * FROM nxbarber.bookings WHERE shop=? ORDER BY day DESC,start', shop.id),
-    publicOnly ? [] : all(db, 'SELECT * FROM nxbarber.ledger WHERE shop=? ORDER BY day DESC,id', shop.id)
+    publicOnly ? {bookings:[],ledger:[]} : dashboardPeriod(db,shop,params)
   ]);
-  return { shop, team, services, photos: photos.map((p) => ({ ...p, src: '/api/photo/' + p.id })), bookings, ledger };
+  return { shop, team, services, photos: photos.map((p) => ({ ...p, src: '/api/photo/' + p.id })), ...period };
 }
 
 async function bookable(db, shop, barberId, serviceId) {
@@ -138,6 +171,9 @@ async function createShop(db, owner, body) {
   const barberId = uid();
   try {
     await db.transaction(async () => {
+      if (owner !== 'nxbarber-local-owner' && !await first(db,'SELECT id FROM nxbarber.accounts WHERE id=? FOR UPDATE',owner)) {
+        throw new ApiError('Conta encerrada. Entre novamente.',401);
+      }
       await run(db, 'INSERT INTO nxbarber.shops (id,owner,name,slug,plan,cycle,created) VALUES (?,?,?,?,?,?,?)', id, owner, name, slug, plan, cycle, Date.now());
       await run(db, 'INSERT INTO nxbarber.team (id,shop,name,title) VALUES (?,?,?,?)', barberId, id, barber, 'Barbeiro principal');
       await run(db, 'INSERT INTO nxbarber.shop_primary_barbers (shop,barber) VALUES (?,?)', id, barberId);
@@ -154,8 +190,9 @@ async function createShop(db, owner, body) {
 async function saveSettings(db, shop, body, allowed) {
   const hasResponsible = Object.hasOwn(body, 'fullName') || Object.hasOwn(body, 'cpf');
   if (!allowed && !hasResponsible) throw new ApiError('Assine um plano para continuar usando o painel.', 403);
-  const responsible = hasResponsible ? responsibleFields(body) : null;
-  await db.transaction(async () => {
+  await db.withShopLock(shop,async () => {
+    const current = hasResponsible && !body.cpf ? await readResponsible(db,shop) : null;
+    const responsible = hasResponsible ? responsibleFields({...body,cpf:body.cpf || current?.cpf}) : null;
     if (allowed) await updateShopProfile(db, shop, body);
     if (responsible) await writeResponsible(db, shop, responsible);
   });
@@ -203,7 +240,7 @@ async function saveService(db, shop, body) {
 export async function handleApi(request, env) {
   const url = new URL(request.url);
   const [area, action, sub] = url.pathname.slice(5).split('/');
-  const db = env.db;
+  let db = env.db;
   const source = env.source ?? 'unknown';
   const get = request.method === 'GET';
   try {
@@ -214,38 +251,61 @@ export async function handleApi(request, env) {
     if (area === 'auth' && !get) return await env.auth.handle(request, action, source);
     if (area === 'session' && get) return send({ authenticated: Boolean(await env.auth.owner(request)), local:env.local });
     if (area === 'photo' && get) {
-      const meta = await first(db, 'SELECT mime FROM nxbarber.photos WHERE id=?', action || '');
-      const photo = meta && await env.photos.get(action);
-      if (!photo) throw new ApiError('Foto não encontrada.', 404);
-      return new Response(photo.body, { headers: { 'content-type': meta.mime, 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=60' } });
+      const meta = await first(db, 'SELECT mime,sanitized FROM nxbarber.photos WHERE id=?', action || '');
+      const body = await publicImage(env.photos,action,meta);
+      if (!body) throw new ApiError('Foto não encontrada.',404);
+      return new Response(body, { headers: { 'content-type': 'image/webp', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=60' } });
     }
     if (area === 'public' && action) {
       const booking = !get && sub === 'book';
       if (booking) bookingsBySource.take(source);
       const shop = await getShop(db, action);
+      db = db.forShop?.(shop.id) ?? db;
       const allowed = !await env.admin?.restriction(shop.id) && (await env.billing.access(shop)).allowed;
       if (get && !sub) {
         const { created, ...profile } = shop;
-        return send({ ...await readShop(db, profile, true), bookingAvailable:allowed, bookingMaxDay:bookingMaxDay() });
+        return send({ ...await readShop(db, profile, true), bookingAvailable:allowed, phoneVerification:Boolean(env.phoneVerification), bookingMaxDay:bookingMaxDay() });
       }
       if (!allowed) throw new ApiError('A agenda desta barbearia está indisponível.', 403);
+      if (!get && sub === 'sms' && env.phoneVerification) {
+        const body = await request.json();
+        await env.phoneVerification.send(body?.phone,source);
+        return send({ok:true});
+      }
       if (get && sub === 'slots') return await bookingSlots(db, shop, url.searchParams, true);
       if (booking) {
         bookingsByShopSource.take(`${source}|${shop.id}`);
-        return send(await createBooking(db, shop, await request.json(), true), 201);
+        const body = await request.json();
+        if (env.phoneVerification) {
+          const verifiedPhone = await env.phoneVerification.confirm(body?.phone,body?.code,source);
+          body.phone = verifiedPhone;
+        }
+        return send(await createBooking(db, shop, body, true), 201);
       }
       throw new ApiError('Rota não encontrada.', 404);
     }
     const user = await env.auth.owner(request);
     if (!user) throw new ApiError('Entre na sua conta.', 401);
     const shop = await first(db, 'SELECT * FROM nxbarber.shops WHERE owner=?', user);
+    if (shop && db.forShop) db = db.forShop(shop.id);
     const restriction = shop && await env.admin?.restriction(shop.id);
-    if (get && area === 'dashboard') {
+    if (area === 'dashboard' && (get || action === 'clientes')) {
+      if (!get) {
+        const body = await request.json();
+        url.searchParams.set('tab','clientes');
+        url.searchParams.set('search',clean(body?.search,100));
+      }
       if (!shop) return send({ shop:null });
       const billing = await env.billing.summary(shop);
       if (restriction) return send({ shop, billing:{ ...billing, allowed:false }, restriction });
-      const responsible = await readResponsible(db, shop.id);
-      return send(billing.allowed ? { ...await readShop(db, shop), billing, responsible } : { shop, billing, responsible });
+      const tab = url.searchParams.get('tab') || 'inicio';
+      let responsible;
+      if (tab === 'configuracoes' || !billing.allowed) {
+        const profile = await readResponsible(db,shop.id);
+        responsible = {fullName:profile.fullName,lastDigits:profile.cpf.slice(-2)};
+      }
+      const directory = billing.allowed && tab === 'clientes' ? await clientDirectory(db,shop.id,url.searchParams) : {};
+      return send(billing.allowed ? { ...await readShop(db,shop,false,url.searchParams), billing, responsible,...directory } : { shop,billing,responsible });
     }
     if (!get && area === 'shop' && !shop) return send(await createShop(db, user, await request.json()), 201);
     if (!shop) throw new ApiError('Cadastre sua barbearia primeiro.', 404);
@@ -287,7 +347,7 @@ export async function handleApi(request, env) {
   } catch (error) {
     if (error instanceof ApiError) return send({ error:error.message }, error.status, error.headers);
     if (error instanceof SyntaxError) return send({ error:'Dados inválidos.' }, error.status ?? 400);
-    console.error(error);
+    console.error('Falha na API NxBarber',error?.name,error?.code);
     return send({ error:'Não foi possível concluir a operação. Tente de novo.' }, error.status ?? 500);
   }
 }

@@ -13,7 +13,7 @@ const actions = {
   access:'Alteração de acesso', plan:'Troca de plano', pause_collection:'Cobrança pausada',
   resume_collection:'Cobrança retomada', schedule_cancel:'Cancelamento agendado',
   undo_cancel:'Cancelamento desfeito', delete:'Barbearia excluída', profile:'Cadastro atualizado',
-  adjust_renewal:'Ajuste da próxima cobrança'
+  close_account:'Conta encerrada', adjust_renewal:'Ajuste da próxima cobrança'
 };
 const escape = html;
 const formatDate = value => new Intl.DateTimeFormat('pt-BR',{
@@ -154,6 +154,10 @@ function openShop(shop) {
       <p>A exclusão é permanente. Digite <strong>${escape(shop.slug)}</strong> para confirmar.</p>
       ${field('Endereço da barbearia','confirmation','text','','required maxlength="55"')}`,'Excluir definitivamente','trash')}
     </section>
+    <section class="admin-danger"><h3>Encerrar conta</h3>${form('close_account',`
+      <p>Remove a barbearia, o login e todas as sessões do titular. Digite <strong>${escape(shop.slug)}</strong> para confirmar.</p>
+      ${field('Endereço da barbearia','confirmation','text','','required maxlength="55"')}`,'Encerrar conta e remover dados','trash')}
+    </section>
   </div>`);
   void showProfile(shop.id);
   void showBilling(shop.id);
@@ -265,11 +269,11 @@ document.addEventListener('submit', async event => {
     }
     const result = await api('admin/shops',{...body,action,id:detailShop});
     dialog.close();
-    toast(result.photosPending ? 'Barbearia excluída. A limpeza de arquivos será retomada automaticamente.' : 'Alteração concluída.',result.photosPending ? 'warning' : 'success');
+    toast(result.emailPending ? 'Perfil salvo. O novo e-mail precisa ser confirmado pelo titular.' : result.photosPending ? 'Barbearia excluída. A limpeza de arquivos será retomada automaticamente.' : 'Alteração concluída.',result.photosPending ? 'warning' : 'success');
     await refresh();
   } catch (error) {
     if (error.status === 401 && target.dataset.login === 'verify') login(error.message);
-    else if (error.status === 401 && authenticated) login('Sessão encerrada. Entre novamente.');
+    else if (error.status === 401 && authenticated) { dialog.close(); login(error.message); }
     else renderNotification(feedback,error.message,error.status === 409 ? 'warning' : 'error');
   } finally {
     restore();

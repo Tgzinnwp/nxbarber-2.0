@@ -1,3 +1,6 @@
+import sharp from 'sharp';
+import { readFile } from 'node:fs/promises';
+import { createBookingVerification } from '../server/booking-verification.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { testDatabase } from './test-database.mjs';
@@ -64,8 +67,8 @@ async function galleryFixture(t) {
   return { env, first, second, files, other:{ ...env, auth:{ owner:() => 'second' } } };
 }
 
-function photoForm(size = 68) {
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=', 'base64');
+function photoForm(size = 90) {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4//8/AAX+Av5Y8msOAAAAAElFTkSuQmCC', 'base64');
   const data = new FormData();
   data.set('photo', new File([png, Buffer.alloc(size - png.length)], 'corte.png', { type:'image/png' }));
   data.set('title', 'Corte de teste');
@@ -369,4 +372,108 @@ test('a cota continua reservada quando a limpeza falha e é liberada após a lim
   assert.ok(await env.db.prepare("SELECT id FROM nxbarber.admin_photo_cleanup WHERE id='interrupted'").get());
   await removeQueuedPhoto(env.db, env.photos, 'interrupted');
   assert.equal((await env.db.prepare('SELECT count(*) AS total FROM nxbarber.gallery_storage').get()).total, 0);
+});
+
+test('recuperação por e-mail revoga todas as sessões e o link só pode ser usado uma vez', async t => {
+  const {env,delivered} = await authFixture(t);
+  await call(env,'auth/register',{email:account.email});
+  await env.auth.deliverVerificationEmails();
+  const token = new URL(delivered[0].link).hash.slice(1);
+  const first = await call(env,'auth/confirm-email',{token,password});
+  const second = await call(env,'auth/login',account);
+  const sessions = [first,second].map(r => new Request(origin,{headers:{cookie:r.headers.get('set-cookie').split(';')[0]}}));
+  for (const req of sessions) assert.ok(await env.auth.owner(req));
+  assert.equal((await call(env,'auth/forgot',{email:account.email})).status,202);
+  assert.equal(delivered[1].purpose,'reset');
+  const reset = {token:new URL(delivered[1].link).hash.slice(1),password:password+'-alterada'};
+  assert.equal((await call(env,'auth/reset',reset)).status,200);
+  assert.equal((await call(env,'auth/reset',reset)).status,400);
+  for (const req of sessions) assert.ok(!await env.auth.owner(req));
+  assert.equal((await call(env,'auth/login',account)).status,401);
+  const login = await call(env,'auth/login',{...account,password:reset.password});
+  assert.equal(login.status,200);
+  const all = await env.auth.handle(new Request(origin,{headers:{cookie:login.headers.get('set-cookie').split(';')[0]}}),'logout-all');
+  assert.equal(all.status,200);
+  assert.equal((await env.db.prepare('SELECT count(*) AS total FROM nxbarber.sessions').get()).total,0);
+});
+
+test('galeria reprocessa JPEG antigo com EXIF antes de servir e remove os metadados dos novos',async t => {
+  const {env,first,files} = await galleryFixture(t);
+  const original = await sharp({create:{width:12,height:12,channels:3,background:'blue'}})
+    .withExif({IFD0:{Artist:'Fotógrafo de teste'}}).jpeg().toBuffer();
+  assert.ok((await sharp(original).metadata()).exif);
+  files.set('antiga',new Blob([original]));
+  await env.db.prepare("INSERT INTO nxbarber.photos(id,shop,title,mime,created) VALUES ('antiga',?,'Foto','image/jpeg',0)").run(first);
+  const form = new FormData();
+  form.set('photo',new File([original],'nova.jpg',{type:'image/jpeg'}));
+  form.set('title','Nova');
+  assert.equal((await call(env,'gallery/upload',form)).status,200);
+  const photos = await env.db.prepare('SELECT id FROM nxbarber.photos').all();
+  for (const photo of photos) {
+    const response = await call(env,'photo/'+photo.id);
+    const metadata = await sharp(Buffer.from(await response.arrayBuffer())).metadata();
+    assert.equal(metadata.format,'webp');
+    assert.equal(metadata.exif,undefined);
+  }
+});
+
+test('o escopo RLS limita leituras e inserções à barbearia da transação',async t => {
+  const {db} = await bookingFixture(t);
+  const sql = await readFile(new URL('./configure-tenant-rls.sql',import.meta.url),'utf8');
+  await db.exec(sql);
+  await db.exec(sql);
+  const shops = await db.prepare('SELECT id FROM nxbarber.shops ORDER BY slug').all();
+  for (const shop of shops) {
+    const scope = db.tenant(shop.id);
+    assert.deepEqual(await scope.prepare('SELECT id FROM nxbarber.shops').all(),[shop]);
+    assert.deepEqual(await scope.prepare('SELECT DISTINCT shop FROM nxbarber.team').all(),[{shop:shop.id}]);
+    const other = shops.find(row => row.id!==shop.id);
+    await assert.rejects(scope.prepare("INSERT INTO nxbarber.team(id,shop,name) VALUES ('novo',?,'Outra')").run(other.id),/row.level security/i);
+  }
+});
+
+test('a reserva com SMS habilitado só ocupa o horário após confirmação do telefone',async t => {
+  const env = await bookingFixture(t);
+  let approved = false;
+  const targets = [];
+  env.phoneVerification = createBookingVerification(env.db,{
+    TWILIO_VERIFY_SERVICE_SID:'VA'+'a'.repeat(32),TWILIO_API_KEY_SID:'SK'+'b'.repeat(32),TWILIO_API_KEY_SECRET:randomUUID()
+  },async (url,{body}) => {
+    targets.push(body.get('To'));
+    return Response.json({status:url.endsWith('/VerificationCheck') && approved ? 'approved' : 'pending'});
+  });
+  const day = shiftDay(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format());
+  const booking = {barber:'team-primeira',service:'service-primeira',phone:'(11) 91234-5678',name:'Teste',day,start:540};
+  assert.equal((await call(env,'public/primeira/sms',booking)).status,200);
+  assert.equal((await call(env,'public/primeira/sms',booking)).status,429);
+  assert.equal((await call(env,'public/primeira/book',booking)).status,400);
+  booking.code='123456';
+  assert.equal((await call(env,'public/primeira/book',booking)).status,400);
+  assert.equal((await env.db.prepare('SELECT COUNT(*) AS n FROM nxbarber.bookings').get()).n,0);
+  approved = true;
+  assert.equal((await call(env,'public/primeira/book',booking)).status,201);
+  assert.ok(targets.every(to=>to==='+5511912345678'));
+});
+
+test('as telas privadas consultam só seu período, mascaram o CPF e respeitam o plano',async t => {
+  const env = await bookingFixture(t);
+  env.billing.summary = async () => ({allowed:true});
+  const shop = (await env.db.prepare("SELECT id FROM nxbarber.shops WHERE slug='primeira'").get()).id;
+  await env.db.prepare('INSERT INTO nxbarber.shop_responsibles(shop,full_name,cpf) VALUES (?,?,?)').run(shop,'Titular','00000000191');
+  await env.db.prepare("INSERT INTO nxbarber.ledger VALUES ('l',?,'Entrada','income',100,'2026-12-01')").run(shop);
+  await env.db.prepare(`INSERT INTO nxbarber.bookings(id,shop,barber,service,name,phone,day,start,"end",price,commission)
+    VALUES ('b',?,'team-primeira','service-primeira','Cliente','11912345678','2026-12-01',600,630,4000,200)`).run(shop);
+  const settings = await (await call(env,'dashboard?tab=configuracoes')).json();
+  assert.deepEqual(settings.responsible,{fullName:'Titular',lastDigits:'91'});
+  assert.deepEqual(settings.bookings,[]);
+  const finance = await (await call(env,'dashboard?tab=financeiro&month=2026-12')).json();
+  assert.deepEqual(finance.ledger,[]);
+  assert.deepEqual(finance.bookings,[]);
+  const agenda = await (await call(env,'dashboard?tab=agenda&day=2026-12-01')).json();
+  assert.equal(agenda.bookings.length,1);
+  assert.equal(agenda.bookings[0].phone,undefined);
+  assert.equal(agenda.responsible,undefined);
+  const directory = await (await call(env,'dashboard/clientes',{search:'Cliente'})).json();
+  assert.equal(directory.clients[0].phone,'11912345678');
+  assert.deepEqual(directory.bookings,[]);
 });

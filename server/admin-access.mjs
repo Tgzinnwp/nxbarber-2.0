@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { adminCredentials, decodeAuthenticatorKey, matchingTimeStep, verifyAdminPassword } from './admin-credentials.mjs';
-import { createRateLimit, tooManyRequests } from './rate-limit.mjs';
+import { sharedLimit } from './auth-limit.mjs';
+import { tooManyRequests } from './rate-limit.mjs';
 import { ApiError, send } from './responses.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -25,7 +26,7 @@ export function createAdminAccess(db, config) {
   const authenticated = async request => enabled && Boolean(await findSession.get(requestKey(request), Date.now()));
   const findChallenge = db.prepare('SELECT 1 FROM nxbarber.admin_login_challenges WHERE token_hash=? AND expires>? AND attempts<5');
   const slowDown = 'Muitas tentativas. Aguarde antes de tentar novamente.';
-  const logins = createRateLimit(10, 15 * 60000, slowDown);
+  const logins = sharedLimit(db,'admin-login',10, 15 * 60000, slowDown);
   let pending = 0;
   async function discard(key) {
     await db.prepare('DELETE FROM nxbarber.admin_sessions WHERE token_hash=? OR expires<=?').run(key, Date.now());
@@ -33,11 +34,16 @@ export function createAdminAccess(db, config) {
   }
   return {
     enabled, authenticated,
+    async requireRecent(request) {
+      const session = await db.prepare('SELECT expires FROM nxbarber.admin_sessions WHERE token_hash=?').get(requestKey(request));
+      if (!session || session.expires - sessionSeconds * 1000 < Date.now() - 5 * 60 * 1000)
+        throw new ApiError('Para confirmar esta alteração, entre novamente com o autenticador.',401);
+    },
     async status(request) {
       return send({ authenticated:await authenticated(request), mfaRequired:Boolean(await findChallenge.get(requestKey(request), Date.now())) });
     },
     async login(request, source) {
-      logins.take(source);
+      await logins.take(source);
       const { username, password } = await request.json() ?? {};
       const invalid = () => new ApiError('Usuário ou senha inválidos.', 401);
       if (typeof username !== 'string' || typeof password !== 'string' || !password.length || password.length > 128) throw invalid();

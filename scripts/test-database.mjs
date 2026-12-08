@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
-import { createDatabase, migrate } from '../server/database.mjs';
+import { createDatabase, migrate, tenantDatabase } from '../server/database.mjs';
 
 export async function testDatabase() {
   const engine = new PGlite();
@@ -9,6 +9,7 @@ export async function testDatabase() {
     }));
     return {
       ...createDatabase(engine, operation => engine.transaction(operation)),
+      tenant:shop => tenantDatabase(fn => engine.transaction(fn),shop),
       exec:sql => engine.exec(sql),
       close:() => engine.close()
     };

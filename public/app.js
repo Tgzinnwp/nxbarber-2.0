@@ -1,7 +1,7 @@
 import { initGalleryControls, api, ApiError, brand, cash, displayDate, field, formatSlug, html, icon, initDialogButtonPressFeedback, initSelectClickFeedback, initSelectOptionKeyboardFeedback, initSelectOutsideClickFeedback, loadingStatus, mins, modal, pendingButton, publicPath, renderNotification, responsibleInputs, select, time, toast, today } from './ui.js';
 import { landing, plans } from './marketing.js';
 import { bookingConfirmation, bookingForm, bookingPage, demoData, initBookingSelectFeedback, localSlots, stepDay, syncBookingSubmit, updateSlots } from './booking.js';
-import { agendaSchedule, dashboard, dashboardError, editForm, financePeriod, tabExists } from './dashboard.js';
+import { agendaSchedule, dashboard, dashboardError, editForm, tabExists } from './dashboard.js';
 import { initPanelCalendar, initPanelMonthPicker } from './panel-calendar.js';
 import { revealOnScroll } from './scroll-reveal.js';
 import { accountEntry } from './account-entry.js';
@@ -9,7 +9,7 @@ import { accountEntry } from './account-entry.js';
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const demoOnly = document.documentElement.hasAttribute('data-demo-only');
-const url = new URL(location.href);
+let url = new URL(location.href);
 const state = { tab: url.searchParams.get('aba'), day:today(), month:today().slice(0,7), barber:'', confirming:url.searchParams.get('assinatura') === 'confirmar' };
 if (!tabExists(state.tab)) state.tab = 'inicio';
 const view = url.pathname.replace(/\/+$/, '') || '/';
@@ -17,6 +17,28 @@ const inDashboard = view === '/demo' || view === '/painel';
 if (view !== '/') initGalleryControls(root);
 const savedMessages = { booking:'Agendamento registrado.', team:'Profissional salvo.', service:'Serviço salvo.', finance:'Lançamento registrado.' };
 let data, session;
+let dashboardVersion = 0;
+let clientSearchTimer;
+state.clientPage = 1;
+state.search = '';
+async function loadDashboard() {
+  const version = ++dashboardVersion;
+  const params = new URLSearchParams({tab:state.tab,day:state.day,month:state.month,page:state.clientPage});
+  const result = state.tab === 'clientes' && state.search
+    ? await api('dashboard/clientes?' + params,{search:state.search})
+    : await api('dashboard?' + params);
+  if (version !== dashboardVersion) return false;
+  data = result;
+  return true;
+}
+async function updateDashboard() {
+  try {
+    if (!demo && !await loadDashboard()) return;
+    renderDashboard();
+  } catch (error) {
+    root.innerHTML = dashboardError(state.tab,error.message);
+  }
+}
 let demo = view === '/demo' || view === '/b/estudio-nx';
 
 function renderDashboard(animate = false) {
@@ -30,14 +52,6 @@ function renderAgendaSchedule() {
   root.querySelector('[data-agenda-month]').textContent = displayDate(state.day,{month:'long',year:'numeric'});
   root.querySelector('.agenda-date [data-date]').dataset.date = today();
   root.querySelector('[data-agenda-schedule]').innerHTML = agendaSchedule(data,state);
-  root.querySelector('.workspace-success')?.remove();
-}
-
-function renderFinancePeriod() {
-  const {summary,ledger,commissions} = financePeriod(data,state.month);
-  root.querySelector('[data-finance-summary]').innerHTML = summary;
-  root.querySelector('[data-finance-ledger]').innerHTML = ledger;
-  root.querySelector('[data-finance-commissions]').innerHTML = commissions;
   root.querySelector('.workspace-success')?.remove();
 }
 
@@ -99,7 +113,21 @@ async function boot() {
     await import('./home.js');
     return;
   }
-  if (view === '/confirmar-email') {
+  if (view === '/confirmar-alteracao') {
+    history.replaceState(null,'',view);
+    root.innerHTML = `<main class="account-layout"><div class="account-card">${brand()}<h1>Confirmar novo e-mail</h1>
+      <form method="post" id="auth-form" data-auth="confirm-change"><p class="form-error" role="alert"></p>
+      <button class="btn btn-primary">Confirmar endereço e entrar novamente</button></form></div></main>`;
+  } else if (view === '/recuperar-senha') {
+    const reset = /^[a-f0-9]{64}$/.test(url.hash.slice(1));
+    if (reset) history.replaceState(null,'',view);
+    root.innerHTML = `<main class="account-layout"><div class="account-card">${brand()}<h1>Recuperar senha</h1>
+      <form id="auth-form" method="post" data-auth="${reset ? 'reset' : 'forgot'}">
+      ${reset ? field('Nova senha','password','password','','required minlength="12" maxlength="128" autocomplete="new-password"')
+        : field('E-mail cadastrado','email','email','','required autocomplete="email" maxlength="254"')}
+      <p class="form-error" role="alert"></p><button class="btn btn-primary">${reset ? 'Salvar nova senha' : 'Enviar link'}</button>
+      </form><a class="text-link" href="/painel">Voltar ao login</a></div></main>`;
+  } else if (view === '/confirmar-email') {
     root.innerHTML = confirmationPage();
   } else if (demo) {
     data = demoData();
@@ -109,7 +137,7 @@ async function boot() {
     if (inDashboard) root.innerHTML = `<main class="dashboard-state dashboard-loading"><div class="panel-card">${loadingStatus('Carregando painel…')}</div></main>`;
     session = await api('session');
     if (session.authenticated) {
-      data = await api('dashboard');
+      await loadDashboard();
       if (data.shop && view === '/cadastro') {
         location.replace('/painel');
         return;
@@ -131,6 +159,13 @@ async function boot() {
   const slots = root.querySelector('[data-slots]');
   if (slots) void updateSlots(slots,data,demo);
 }
+
+window.addEventListener('hashchange',() => {
+  if (['/recuperar-senha','/confirmar-email','/confirmar-alteracao'].includes(view)) {
+    url = new URL(location.href);
+    void startPage();
+  }
+});
 
 async function startPage() {
   try {
@@ -201,6 +236,19 @@ document.addEventListener('click', async (event) => {
   const target = event.target.closest('button,a');
   if (!target) return;
   const { dataset } = target;
+  if ('sendSms' in dataset) {
+    const form = target.form;
+    const phone = form.elements.phone;
+    if (!phone.reportValidity()) return;
+    const restore = pendingButton(target,'Enviando.');
+    try {
+      await api('public/' + data.shop.slug + '/sms',{phone:phone.value});
+      form.querySelector('[data-sms-status]').textContent = 'Código enviado. Confira seu telefone.';
+      form.elements.code.focus();
+    } catch (error) { form.querySelector('[data-sms-status]').textContent = error.message; }
+    finally { restore(); }
+    return;
+  }
   if ('retryDashboard' in dataset) {
     await startPage();
     root.querySelector('.workspace-title h1, #dashboard-error-title, #auth-form input')?.focus({preventScroll:true});
@@ -212,16 +260,21 @@ document.addEventListener('click', async (event) => {
     void updateSlots(form,data,demo);
     return;
   }
+  if (dataset.clientPage) {
+    state.clientPage = Math.max(1,state.clientPage + Number(dataset.clientPage));
+    await updateDashboard();
+    return;
+  }
   if ('dismissSuccess' in dataset) {
     target.closest('.workspace-success').remove();
     root.querySelector('.workspace-title h1').focus({preventScroll:true});
     return;
   }
   if ('close' in dataset) dialog.close();
-  if ('signout' in dataset) {
+  if ('signout' in dataset || 'signoutAll' in dataset) {
     const restore = pendingButton(target,inDashboard ? 'Saindo…' : undefined);
     try {
-      await api('auth/logout',{});
+      await api('signoutAll' in dataset ? 'auth/logout-all' : 'auth/logout',{});
       location.assign('/');
     } catch (error) {
       toast(error.message,'error');
@@ -238,7 +291,6 @@ document.addEventListener('click', async (event) => {
     focusTarget.focus({preventScroll:true});
   }
   if (dataset.tab && tabExists(dataset.tab)) {
-    const changed = state.tab !== dataset.tab;
     state.tab = dataset.tab;
     if (dataset.date) {
       state.day = dataset.date;
@@ -247,13 +299,13 @@ document.addEventListener('click', async (event) => {
     const next = new URL(location.href);
     state.tab === 'inicio' ? next.searchParams.delete('aba') : next.searchParams.set('aba',state.tab);
     history.replaceState(null,'',next);
-    renderDashboard(changed);
+    await updateDashboard();
     window.scrollTo({top:0,behavior:'instant'});
-    root.querySelector('.workspace-main h1').focus({preventScroll:true});
+    root.querySelector('.workspace-main h1')?.focus({preventScroll:true});
   }
   if (!dataset.tab && (dataset.date || dataset.dateStep)) {
     state.day = dataset.date || stepDay(state.day,Number(dataset.dateStep));
-    renderAgendaSchedule();
+    await updateDashboard();
   }
   if ('copyLink' in dataset) {
     const link = new URL(publicPath(data.shop.slug),location.origin).href;
@@ -366,6 +418,18 @@ document.addEventListener('input', (event) => {
   if (signup) signup.querySelector('[data-slug-preview]').textContent = signup.elements.slug.value || 'minha-barbearia';
   if (element.matches('[data-search-client]')) {
     const query = element.value.trim().toLowerCase();
+    if (!demo) {
+      state.search = element.value;
+      state.clientPage = 1;
+      clearTimeout(clientSearchTimer);
+      clientSearchTimer = setTimeout(async () => {
+        if (state.tab !== 'clientes') return;
+        const focus = document.activeElement === element;
+        await updateDashboard();
+        if (focus) root.querySelector('[data-search-client]')?.focus();
+      },300);
+      return;
+    }
     element.closest('.search-field').toggleAttribute('data-filter-active',Boolean(query));
     const clients = [...document.querySelectorAll('[data-client]')];
     clients.forEach(row => { row.hidden = !row.dataset.client.includes(query); });
@@ -385,7 +449,7 @@ document.addEventListener('change', (event) => {
   if (element.name === 'finance-month' && element.value) {
     state.month = element.value;
     element.toggleAttribute('data-filter-active',state.month !== today().slice(0,7));
-    renderFinancePeriod();
+    void updateDashboard();
     return;
   }
   const form = element.closest('form');
@@ -421,8 +485,28 @@ document.addEventListener('submit', async (event) => {
       location.assign(checkout.url);
       return;
     }
+    if (form.id === 'password-form') {
+      await api('auth/change-password',body);
+      location.replace('/painel');
+      return;
+    }
     if (form.id === 'auth-form') {
       const action = form.dataset.auth;
+      if (action === 'confirm-change') {
+        await api('auth/confirm-change',{token:url.hash.slice(1)});
+        location.replace('/painel');
+        return;
+      }
+      if (action === 'forgot') {
+        const result = await api('auth/forgot',body);
+        renderNotification(info,result.message,'success');
+        return;
+      }
+      if (action === 'reset') {
+        await api('auth/reset',{token:url.hash.slice(1),password:body.password});
+        location.replace('/painel');
+        return;
+      }
       if (action === 'register') {
         const result = await api('auth/register',{ email:body.email, plan:url.searchParams.get('plano'), cycle:url.searchParams.get('ciclo') });
         renderNotification(info,result.message,'success');
@@ -486,7 +570,7 @@ document.addEventListener('submit', async (event) => {
       }
     }
     try {
-      if (!demo) data = await api('dashboard');
+      if (!demo) await loadDashboard();
       if (dialog.contains(form)) dialog.close();
       renderDashboard();
       if (submittedTab === state.tab) {

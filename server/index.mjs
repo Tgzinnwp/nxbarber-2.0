@@ -1,3 +1,4 @@
+import { createBookingVerification } from './booking-verification.mjs';
 import { createServer } from 'node:http';
 import { mkdir, open, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -79,11 +80,12 @@ const photos = {
 await measureExistingPhotos(db,photos);
 const admin = createAdmin(db, {
   username:process.env.NXBARBER_ADMIN_USERNAME, passwordHash:process.env.NXBARBER_ADMIN_PASSWORD_HASH,
-  totpSecret:process.env.NXBARBER_ADMIN_TOTP_SECRET, production:!local, billing, photos
+  totpSecret:process.env.NXBARBER_ADMIN_TOTP_SECRET, production:!local, billing, photos, mail, publicUrl
 });
 const cleanupAdminPhotos = () => void admin.cleanPhotos().catch(error => console.error('Limpeza de fotos pendentes:',error.message));
 cleanupAdminPhotos();
 setInterval(cleanupAdminPhotos, 5 * 60 * 1000).unref();
+const phoneVerification = createBookingVerification(db,process.env);
 const site = createSite(readPublicAsset,{handleApi});
 const server = createServer(async (req,res)=>{
   const headers = new Headers(req.headers);
@@ -113,13 +115,13 @@ const server = createServer(async (req,res)=>{
         options.duplex = 'half';
       }
       const source = clientSource(req.socket.remoteAddress,headers.get('x-forwarded-for'));
-      response = await site.fetch(new Request(url,options),{db,photos,auth,billing,admin,local,source});
+      response = await site.fetch(new Request(url,options),{db,photos,auth,billing,admin,local,source,phoneVerification});
     }
     res.writeHead(response.status,Object.fromEntries(response.headers));
     if (response.body) await pipeline(Readable.fromWeb(response.body),res);
     else res.end();
   } catch (error) {
-    console.error(error);
+    console.error('Falha ao processar a requisição',error?.name,error?.code);
     if (!res.headersSent) res.writeHead(500);
     res.end();
   }

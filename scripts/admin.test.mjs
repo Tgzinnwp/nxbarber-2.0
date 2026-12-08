@@ -1,3 +1,4 @@
+import { confirmEmailChange } from '../server/email-change.mjs';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 import { testDatabase } from './test-database.mjs';
@@ -84,7 +85,8 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const bits = [...bytes].map(value => value.toString(2).padStart(8, '0')).join('');
     const totpSecret = bits.match(/.{5}/g).map(group => alphabet[parseInt(group, 2)]).join('');
-    const config = {production:true, username, passwordHash:(await hashAdminPassword(password)) + '\n',
+    const messages = [];
+    const config = {publicUrl:origin,mail:async message => messages.push(message),production:true, username, passwordHash:(await hashAdminPassword(password)) + '\n',
       totpSecret:totpSecret.toLowerCase().match(/.{4}/g).join(' '), billing, photos};
     const env = {db,billing,auth:{owner:request => request.headers.has('x-tenant') ? 'owner' : null},
       admin:createAdmin(db,config)};
@@ -142,6 +144,11 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     assert.equal((await api('settings',{...detailsBefore,fullName:'Responsável Atualizado',cpf:'000.000.002-72'},{tenant:true})).status,200);
     assert.equal((await manage(shop.id,'profile',{...detailsBefore,fullName:'Responsável Editado',cpf:'00000000191',
       email:'alterado@example.test',barber:'Titular Alterado',trialEndsAt:0})).status,200);
+    assert.equal((await db.prepare("SELECT email FROM nxbarber.accounts WHERE id='owner'").get()).email,'original@example.test');
+    assert.deepEqual(messages.map(m=>m.purpose),['email-notice','email-change']);
+    const token = new URL(messages[1].link).hash.slice(1);
+    assert.equal((await confirmEmailChange(db,token)).status,200);
+    await assert.rejects(confirmEmailChange(db,token));
     const profile = await (await api('admin/profile?shop=' + shop.id,undefined,{admin:true})).json();
     assert.equal(profile.email,'alterado@example.test');
     assert.equal(profile.barber,'Titular Alterado');
@@ -213,6 +220,15 @@ test('administração isola a sessão, controla acesso e cobrança e exige confi
     const { records } = await (await api('admin/audit',undefined,{admin:true})).json();
     assert.equal(records[0].action,'delete');
     assert.equal(records[0].shop,shop.id);
+
+    const another = await (await api('shop',{...signup,slug:'segunda-loja'},{tenant:true})).json();
+    await db.prepare("INSERT INTO nxbarber.sessions VALUES ('session-test','owner',?)").run(Date.now()+60000);
+    assert.equal((await manage(another.id,'close_account',{confirmation:another.slug})).status,200);
+    assert.equal(await db.prepare("SELECT id FROM nxbarber.accounts WHERE id='owner'").get(),undefined);
+    assert.equal(await db.prepare("SELECT account FROM nxbarber.sessions WHERE account='owner'").get(),undefined);
+    await db.prepare('UPDATE nxbarber.admin_sessions SET expires=expires-?').run(6*60000);
+    assert.equal((await api('admin/shops',undefined,{admin:true})).status,200);
+    assert.equal((await manage(shop.id,'delete',{confirmation:shop.slug})).status,401);
 
     const original = env.admin;
     env.admin = createAdmin(db,{...config,username:'outro-admin'});

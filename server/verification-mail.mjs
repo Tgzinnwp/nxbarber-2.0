@@ -18,8 +18,9 @@ function smtpConfig(smtpUrl) {
 export async function createVerificationMailer({ local, directory, smtpUrl, smtpPassword, from }) {
   if (local) {
     const outbox = join(directory, 'email-outbox');
-    await mkdir(outbox, { recursive:true, mode:0o700 });
-    return ({ email, link }) => writeFile(join(outbox, `${randomUUID()}.txt`), `${email}\n${link}\n`, { flag:'wx', mode:0o600 });
+    await mkdir(outbox, {recursive:true,mode:0o700});
+    return ({email,link,purpose}) => writeFile(join(outbox,`${randomUUID()}.txt`),
+      [email,link || purpose].join('\n')+'\n',{flag:'wx',mode:0o600});
   }
   if (!smtpPassword && !smtpUrl && !from) return null;
   const sender = smtpPassword ? supportAddress : from ?? supportAddress;
@@ -33,9 +34,11 @@ export async function createVerificationMailer({ local, directory, smtpUrl, smtp
     connectionTimeout:10_000, greetingTimeout:10_000, socketTimeout:15_000,
     disableFileAccess:true, disableUrlAccess:true
   });
-  return ({ email, link }) => transport.sendMail({
-    from:sender, to:{ address:email, name:'' }, subject:'Confirme seu e-mail no NxBarber',
+  return ({ email, link, purpose }) => transport.sendMail({
+    from:sender, to:{ address:email, name:'' }, subject:purpose === 'email-notice' ? 'Solicitação de troca de e-mail no NxBarber' : purpose === 'email-change' ? 'Confirme o novo e-mail do NxBarber' : purpose === 'reset' ? 'Redefina sua senha do NxBarber' : 'Confirme seu e-mail no NxBarber',
     signal:AbortSignal.timeout(30_000),
-    text:`Abra este link para confirmar seu e-mail e definir a senha da sua conta:\n\n${link}\n\nO link expira em até 30 minutos. Se você não solicitou um cadastro, pode ignorar este e-mail.`
+    text:purpose === 'email-notice' ? 'A administração solicitou uma troca do seu e-mail de acesso. Se não reconhece a alteração, contate suporte@nxbarber.com.'
+      : purpose === 'email-change' ? `Confirme o novo e-mail da sua conta em até 30 minutos: ${link}`
+      : purpose === 'reset' ? `Abra este link para definir uma nova senha: ${link}\nO link expira em 30 minutos. Se você não solicitou a troca, ignore este e-mail.` : `Abra este link para confirmar seu e-mail e definir a senha da sua conta:\n\n${link}\n\nO link expira em até 30 minutos. Se você não solicitou um cadastro, pode ignorar este e-mail.`
   });
 }

@@ -55,17 +55,17 @@ O NxBarber roda como uma aplicação web Node.js com PostgreSQL. Na inicializaç
 
 Para testar essa mesma entrada localmente, instale as dependências com `npm ci`, configure as variáveis no ambiente ou em um `.env` local e execute `npm run start:hostinger` com uma pasta de dados exclusiva para o teste.
 
+## Ativar as proteções de produção
+
+- O cadastro, a recuperação de senha e a troca de e-mail usam o SMTP do NxBarber. Confira o remetente `suporte@nxbarber.com` e teste os links com uma conta de teste após o deploy.
+- Para confirmar a posse do telefone nas reservas públicas, configure `TWILIO_VERIFY_SERVICE_SID`, `TWILIO_API_KEY_SID` e `TWILIO_API_KEY_SECRET` no ambiente do hPanel e reinicie a aplicação. Use um serviço Twilio Verify com SMS habilitado para o Brasil. A cota global padrão é de 100 solicitações de SMS em 24 horas. Ajuste em `NXBARBER_SMS_DAILY_LIMIT`. Com as três credenciais ausentes, continua disponível o agendamento sem SMS. Uma configuração parcial gera erro no início da aplicação.
+- Para separar as credenciais PostgreSQL, aplique a migração com a credencial de proprietário em um terminal privado (`node --env-file-if-exists=.env scripts/migrate-database.mjs`). Depois execute [configure-tenant-rls.sql](scripts/configure-tenant-rls.sql) no SQL Editor do projeto NxBarber. Defina a senha de `nxbarber_backend` por um canal privado (por exemplo, `\password nxbarber_backend` no psql).
+- Troque `DATABASE_URL` no hPanel pela conexão do papel `nxbarber_backend`. No pooler Supabase, mantenha o sufixo do projeto no usuário. No mesmo deploy, defina `NXBARBER_RUN_MIGRATIONS=0` e `NXBARBER_TENANT_RLS=1`. Mantenha a credencial de migração fora do ambiente do servidor. Para atualizações futuras, aplique as migrações como proprietário antes de publicar e revise os privilégios das novas tabelas. O servidor verifica a versão e a aplicação de RLS ao iniciar.
+- A galeria usa o módulo nativo Sharp. Mantenha a instalação das dependências opcionais habilitada no Linux da Hostinger. As fotos novas são recodificadas antes do armazenamento. Arquivos antigos são higienizados ao serem exibidos e os originais continuam na pasta privada até a exclusão da foto.
+
 ## Discloud
 
-O `discloud.config` usa o padrão do NxBarber anterior, com `TYPE=site`, `ID=nxbarber`, a versão LTS atual do Node.js e `npm start`. O servidor de produção escuta em `0.0.0.0:8080` e oferece cadastro e login por e-mail e senha. [Requisitos da Discloud](https://docs.discloud.com/faq/general-questions/how-to-create-a-subdomain).
-
-Os limites de login, cadastro e reservas públicas usam o IP da conexão. Atrás de um proxy reverso, defina `NXBARBER_TRUSTED_PROXIES` com os IPs ou redes CIDR dos proxies confiáveis, separados por vírgula. Confirme que eles sobrescrevem `X-Forwarded-For` ou acrescentam o IP do par à direita. Sem essa configuração, os visitantes que chegam pelo mesmo proxy compartilham os limites por origem. Os contadores de tentativas são mantidos por processo. O limite de reservas futuras por telefone é aplicado no PostgreSQL.
-
-Para habilitar novos cadastros em produção, adicione `NXBARBER_SMTP_URL` e `NXBARBER_MAIL_FROM` ao secret `NXBARBER_ENV_FILE`. Use `smtps://` para TLS na conexão ou `smtp://` para STARTTLS obrigatório. A aplicação usa `NXBARBER_PUBLIC_URL` nos links de confirmação, que são de uso único e expiram em até 30 minutos. Cadastros antigos já ativos continuam acessíveis com a senha existente. [Configuração SMTP](https://nodemailer.com/smtp)
-
-1. Se o NxBarber ainda não estiver cadastrado na Discloud, confirme que `ID` em `discloud.config` corresponde ao subdomínio reservado. Gere o ZIP com `npm run package:discloud` e envie `releases/nxbarber-discloud.zip` pelo painel da hospedagem. [Formato do ZIP](https://docs.discloud.com/faq/general-questions/what-is-the-root-of-the-project).
-2. No GitHub, abra **Settings → Secrets and variables → Actions**. Em **Variables**, adicione `DISCLOUD_APP_ID` com o ID copiado da ficha do aplicativo na Discloud. Em **Secrets**, adicione `DISCLOUD_TOKEN` com o token da API da hospedagem e `NXBARBER_ENV_FILE` com o conteúdo completo do `.env` de produção, seguindo a seção abaixo. [Token da Discloud](https://docs.discloud.com/faq/general-questions/how-can-i-get-my-discloud-api-token) · [Secrets do GitHub](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
-3. Para atualizar, envie as mudanças à branch `producao` e execute **Actions → Publicar na Discloud → Run workflow** nessa branch. A Action valida a cobrança, atualiza a aplicação existente e consulta `/healthz`. O banco usa a conexão PostgreSQL de `DATABASE_URL`. As fotos ficam em `data/photos/` ou em `photos/` dentro de `NXBARBER_DATA_DIR`. [Action oficial da Discloud](https://github.com/discloud/deploy-action).
+O workflow legado valida a construção do pacote. A publicação de produção ocorre pela integração do GitHub com o hPanel. Se a Discloud foi desativada, remova os secrets antigos `NXBARBER_ENV_FILE` e `DISCLOUD_TOKEN` do GitHub e revise as credenciais que também estavam na hospedagem anterior.
 
 ## Assinaturas NxBarber
 
@@ -79,17 +79,7 @@ O cadastro da barbearia inicia 14 dias de acesso sem cartão nos planos Starter,
    - `invoice.created`, `invoice.paid`, `invoice.payment_failed`
 
 3. O **Portal do Cliente** usa o perfil NxBarber de produção para exibir faturas, atualizar o meio de pagamento e cancelar ao fim do período pago. Para usar outro perfil, defina `NXBARBER_STRIPE_PORTAL_CONFIG` com o ID `bpc_…` do mesmo ambiente da chave. Em sandbox, se essa variável estiver ausente, a Stripe usa o perfil padrão da sandbox. [Configuração do Portal do Cliente](https://docs.stripe.com/customer-management/configure-portal).
-   Na Hostinger, use as variáveis da seção de hospedagem acima, com `NXBARBER_PUBLIC_URL=https://nxbarber.com`. Os passos 4 e 5 abaixo são específicos de implantação na Discloud.
-4. Preencha `NXBARBER_ENV_FILE` nos **Secrets** do GitHub com as variáveis abaixo. Substitua o domínio de exemplo pela origem HTTPS da aplicação, sem caminho. Se já existir um `.env` na Discloud, inclua nele todas as variáveis que precisam ser preservadas, pois a Action substitui o arquivo de produção. Mantenha as chaves no campo protegido do GitHub. [Arquivo de ambiente na Discloud](https://docs.discloud.com/faq/general-questions/.env-file).
-
-   ```dotenv
-   DATABASE_URL=postgresql://usuario:senha@host:5432/postgres
-   NXBARBER_PUBLIC_URL=https://nxbarber.discloud.app
-   STRIPE_API_KEY=<chave-restrita-de-producao>
-   STRIPE_WEBHOOK_SECRET=<segredo-do-webhook-de-producao>
-   ```
-
-5. Execute **Publicar na Discloud** na branch `producao`. No Workbench, confira o status HTTP `2xx` de uma entrega ao endpoint. Valide o Checkout e o Portal do Cliente ponta a ponta em um sandbox da Stripe antes de cobrar clientes. Em sandbox, use uma chave `rk_test_…`, o segredo do destino de teste e `NXBARBER_STRIPE_PRICES` com um JSON que mapeie `starter`, `profissional` e `business` para objetos com IDs `monthly` e `annual` da sandbox. [Ambientes de teste da Stripe](https://docs.stripe.com/sandboxes).
+4. Configure as variáveis de cobrança no hPanel. No Workbench, confira o status HTTP `2xx` de uma entrega ao endpoint. Valide o Checkout e o Portal do Cliente ponta a ponta em um sandbox da Stripe antes de cobrar clientes. Em sandbox, use uma chave `rk_test_…`, o segredo do destino de teste e `NXBARBER_STRIPE_PRICES` com um JSON que mapeie `starter`, `profissional` e `business` para objetos com IDs `monthly` e `annual` da sandbox. [Ambientes de teste da Stripe](https://docs.stripe.com/sandboxes).
 
 Execute `node --test scripts/billing.test.mjs` para verificar os seis pares de plano e periodicidade, incluindo a expiração do teste e a sincronização com eventos simulados da Stripe. Para testar o cadastro e o login em uma instância local com credenciais de sandbox, use `node --env-file-if-exists=.env server/index.mjs --dev --accounts`.
 

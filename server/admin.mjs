@@ -1,3 +1,4 @@
+import { stageEmailChange } from './email-change.mjs';
 import { createAdminAccess } from './admin-access.mjs';
 import { ApiError, send } from './responses.mjs';
 import { trialEndsAt } from './billing.mjs';
@@ -61,12 +62,12 @@ export function createAdmin(db, config) {
       if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError('Informe um e-mail válido.');
       const barber = clean(body.barber,100);
       if (!barber) throw new ApiError('Informe o nome do barbeiro titular.');
+      let deliver;
       try {
         await db.transaction(async () => {
           await updateShopProfile(db,shop.id,body);
           await db.prepare('UPDATE nxbarber.shops SET slug=? WHERE id=?').run(slug,shop.id);
-          const accountUpdated = await db.prepare('UPDATE nxbarber.accounts SET email=? WHERE id=? AND email<>?').run(email,shop.owner,email);
-          if (accountUpdated.changes) await db.prepare('DELETE FROM nxbarber.sessions WHERE account=?').run(shop.owner);
+          deliver = await stageEmailChange(db,shop.owner,email,config);
           const primary = await primaryBarber.get(shop.id);
           if (!primary) throw new ApiError('Barbeiro titular não encontrado.', 409);
           await db.prepare('UPDATE nxbarber.team SET name=? WHERE id=? AND shop=?').run(barber,primary.id,shop.id);
@@ -77,7 +78,11 @@ export function createAdmin(db, config) {
         if (error.code === '23505') throw new ApiError('Esse e-mail ou endereço público já está em uso.', 409);
         throw error;
       }
-      return send({ ok:true });
+      if (deliver) {
+        try { await deliver(); }
+        catch { throw new ApiError('Perfil salvo. Reenvie a alteração do e-mail para concluir a entrega.',503); }
+      }
+      return send({ ok:true, emailPending:Boolean(deliver) });
     }
     if (action === 'access') {
       if (!accessStates.has(body.state)) throw new ApiError('Selecione um estado válido.');
@@ -98,7 +103,7 @@ export function createAdmin(db, config) {
       await audit.run(shop.id, action, detail, Date.now());
       return send({ ok:true });
     }
-    if (action === 'delete') {
+    if (action === 'delete' || action === 'close_account') {
       if (body.confirmation !== shop.slug) throw new ApiError('Digite o endereço da barbearia para confirmar a exclusão.');
       await billing.removePlatformShop(shop.id, () => db.withShopLock(shop.id, async () => {
         await db.prepare(`INSERT INTO nxbarber.admin_photo_cleanup (id)
@@ -107,6 +112,9 @@ export function createAdmin(db, config) {
           await db.prepare(`DELETE FROM nxbarber.${table} WHERE shop=?`).run(shop.id);
         }
         await db.prepare('DELETE FROM nxbarber.shops WHERE id=?').run(shop.id);
+        if (action === 'close_account') {
+          await db.prepare('DELETE FROM nxbarber.accounts WHERE id=?').run(shop.owner);
+        }
         await audit.run(shop.id, action, '', Date.now());
       }));
       return send({ ok:true, photosPending:await cleanPhotos() });
@@ -129,7 +137,10 @@ export function createAdmin(db, config) {
       if (!await authenticated(request)) throw new ApiError('Entre na área administrativa.', 401);
       const url = new URL(request.url);
       if (get && action === 'shops') return shops(url);
-      if (!get && action === 'shops') return change(await request.json());
+      if (!get && action === 'shops') {
+        await access.requireRecent(request);
+        return change(await request.json());
+      }
       if (get && action === 'profile') {
         const shop = await findShop.get(url.searchParams.get('shop') ?? '');
         if (!shop) throw new ApiError('Barbearia não encontrada.', 404);

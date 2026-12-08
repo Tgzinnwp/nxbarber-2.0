@@ -191,7 +191,7 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
     }), env);
     for (let delivery = 0; delivery < 2; delivery++) {
       assert.equal((await handleApi(stripeEvent('customer.subscription.updated'), env)).status, 200);
-      const dashboard = await (await call('dashboard')).json();
+      const dashboard = await (await call('dashboard?tab=agenda&day=' + bookingDay)).json();
       assert.equal(dashboard.shop.plan, 'starter');
       assert.deepEqual(dashboard.team.map(({ id, active }) => [id, active]), [['titular',1],['colega',0]]);
       assert.equal(dashboard.bookings[0].barber, 'colega');
@@ -207,7 +207,7 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
     assert.equal((await db.prepare("SELECT active FROM nxbarber.team WHERE id='colega'").get()).active, 0);
     assert.equal((await call('team/reactivate', { id:'outro' })).status, 404);
     assert.equal((await call('team/reactivate', { id:'colega' })).status, 200);
-    const restored = await (await call('dashboard')).json();
+    const restored = await (await call('dashboard?tab=agenda&day=' + bookingDay)).json();
     assert.equal(restored.bookings[0].id, 'reserva');
     assert.equal(restored.bookings[0].barber, 'colega');
     assert.equal(restored.bookings[0].status, 'scheduled');
@@ -223,11 +223,47 @@ test('downgrade para Starter mantém o titular e preserva equipe e agendamentos'
     await db.exec(`INSERT INTO nxbarber.team (id,shop,name,active) VALUES ('rui','shop','Rui',0), ('lia','shop','Lia',0)`);
     const attempts = await Promise.all(['rui','lia'].map(id => call('team/reactivate', { id })));
     assert.deepEqual(attempts.map(response => response.status).sort(), [200,409]);
-    const fullTeam = await (await call('dashboard')).json();
+    const fullTeam = await (await call('dashboard?tab=agenda&day=' + bookingDay)).json();
     assert.equal(fullTeam.team.filter(barber => barber.active).length, 5);
     assert.equal((await call('team/save', { name:'Excedente', commission:30 })).status, 409);
     assert.equal((await call('team/reactivate', { id:'colega' })).status, 200);
   } finally {
     await db.close();
   }
+});
+
+test('dois processos usam uma única chave para iniciar a assinatura',async t => {
+  const db = await testDatabase();
+  t.after(() => db.close());
+  await db.exec(`
+    INSERT INTO nxbarber.accounts VALUES ('owner','teste@example.test','salt','hash');
+    INSERT INTO nxbarber.shops (id,owner,name,slug,plan,cycle,created) VALUES ('shop','owner','Teste','teste','starter','monthly',0);
+    INSERT INTO nxbarber.stripe_billing(shop,customer) VALUES ('shop','cus_fixture');`);
+  const keys = new Set();
+  // Both workers see the same unreserved row before either attempts the atomic update.
+  const bothRead = Promise.withResolvers();
+  let readers = 0;
+  const concurrentDb = {...db,prepare(sql) {
+    const statement = db.prepare(sql);
+    if (sql !== 'SELECT * FROM nxbarber.stripe_billing WHERE shop=?') return statement;
+    return {...statement,async get(...args) {
+      const row = await statement.get(...args);
+      if (!row?.checkout_key && readers < 2) {
+        if (++readers === 2) bothRead.resolve();
+        await bothRead.promise;
+      }
+      return row;
+    }};
+  }};
+  const options = {key:'rk_test_fixture',webhookSecret:secret,prices,request:async (resource,options) => {
+    if (options.method === 'POST') keys.add(new Headers(options.headers).get('idempotency-key'));
+    return Response.json({id:'checkout_fixture',url:'https://example.test/test',status:'open'});
+  }};
+  const start = () => createBilling(concurrentDb,options).start({id:'shop'},'checkout',origin);
+  const attempts = await Promise.allSettled([start(),start()]);
+  assert.equal(attempts.filter(item=>item.status==='fulfilled').length,1);
+  assert.equal(attempts.find(item=>item.status==='rejected').reason.status,409);
+  assert.equal((await start()).status,200);
+  assert.equal(keys.size,1);
+  assert.ok([...keys][0]);
 });

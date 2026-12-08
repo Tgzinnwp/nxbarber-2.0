@@ -12,7 +12,7 @@ const mimeTypes = {
 };
 const publicRoot = resolve(fileURLToPath(new URL('../public/',import.meta.url)));
 const demoPages = new Set(['/','/demo','/b/estudio-nx']);
-const appPages = new Set(['/','/cadastro','/confirmar-email','/demo','/painel','/administracao']);
+const appPages = new Set(['/','/cadastro','/confirmar-email','/confirmar-alteracao','/recuperar-senha','/demo','/painel','/administracao']);
 const homeHead = `<link rel="canonical" href="https://nxbarber.com/">
     <link rel="preload" as="image" href="/images/hero-mobile.webp" media="(max-width: 590px)" fetchpriority="high">
     <link rel="preload" as="image" href="/images/hero.webp" media="(min-width: 591px)" fetchpriority="high">
@@ -46,7 +46,7 @@ export function createSite(getAsset, { handleApi, demoOnly = false } = {}) {
       const page = pathname.replace(/\/+$/,'') || '/';
       const adminPage = page === '/administracao';
       const adminUnavailable = adminPage && !env?.admin?.enabled;
-      const confirmationPage = page === '/confirmar-email';
+      const confirmationPage = ['/confirmar-email','/recuperar-senha','/confirmar-alteracao'].includes(page);
       const accountPage = page === '/cadastro' || page === '/painel';
       if (pathname === '/admin.html') return notFound();
       const isPage = !pathname.split('/').at(-1).includes('.');

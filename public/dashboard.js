@@ -139,7 +139,7 @@ function records(data, type) {
       </table></div>` : empty(team ? 'users' : 'scissors',team ? 'Nenhum profissional cadastrado' : 'Nenhum serviço cadastrado',team ? 'Adicione um profissional para começar.' : 'Adicione um serviço para receber reservas.')}</section>`;
 }
 
-function clients(data) {
+function clients(data,state) {
   const group = new Map();
   [...data.bookings].sort((a,b)=>b.day.localeCompare(a.day) || b.start-a.start).forEach(x => {
     const id = x.phone || x.name.toLowerCase();
@@ -150,9 +150,12 @@ function clients(data) {
       item.spent += x.price;
     }
   });
-  return heading('Clientes','Acompanhe os contatos e o histórico de atendimento.') + `<section class="panel-card table-card records-panel"><div class="panel-card-heading"><h2>${group.size} cliente(s)</h2><label class="search-field">${icon('search',17)}<input type="search" data-search-client placeholder="Buscar cliente" aria-label="Buscar cliente"></label></div>${
+  if (data.clients) for (const row of data.clients) group.set(row.phone || row.name.toLowerCase(),row);
+  const pages = data.clients ? `<nav aria-label="Páginas de clientes"><button class="btn btn-outline" data-client-page="-1" ${state.clientPage <= 1 ? 'disabled' : ''}>Anterior</button>
+    <span>Página ${state.clientPage}</span><button class="btn btn-outline" data-client-page="1" ${data.nextPage ? '' : 'disabled'}>Próxima</button></nav>` : '';
+  return heading('Clientes','Acompanhe os contatos e o histórico de atendimento.') + `<section class="panel-card table-card records-panel"><div class="panel-card-heading"><h2>${group.size} cliente(s)</h2><label class="search-field">${icon('search',17)}<input type="search" value="${html(state.search)}" data-search-client placeholder="Buscar cliente" aria-label="Buscar cliente"></label></div>${
     group.size ? `<div class="table-wrap"><table><thead><tr><th>Cliente</th><th>Telefone</th><th>Agendamento mais recente</th><th>Concluídos</th><th>Total em serviços</th></tr></thead><tbody>${[...group.values()].map(x=>`<tr data-client="${html(x.name.toLowerCase()+' '+x.phone)}"><td><div class="table-person"><span class="avatar">${html(initials(x.name))}</span><strong>${html(x.name)}</strong></div></td><td>${x.phone ? `<a class="text-link" href="tel:${html(x.phone)}">${html(x.phone)}</a>` : '—'}</td><td>${displayDate(x.day)}</td><td>${x.count}</td><td class="price-cell">${cash(x.spent)}</td></tr>`).join('')}</tbody></table></div><div class="no-matches" hidden>${empty('search','Nenhum cliente encontrado','Confira o nome ou telefone.')}</div>` : empty('users','Nenhum cliente ainda','Os clientes são cadastrados a partir dos agendamentos.')
-  }</section>`;
+  }${pages}</section>`;
 }
 
 export function financePeriod(data, month) {
@@ -225,7 +228,12 @@ function settings(data, { confirming = false, limited = false } = {}) {
       ${profile}
       ${data.responsible ? `${limited ? '' : '<h3 class="full-width">Dados do responsável</h3>'}${responsibleInputs(data.responsible)}<p class="form-hint full-width">Estes dados ficam restritos ao painel e à administração.</p>` : ''}
       </div><p class="form-error" role="alert"></p><button class="btn btn-outline" type="submit">${icon('check',17)} Salvar alterações</button></form></section>
-      ${billingCard(data, confirming)}</div>`;
+      ${billingCard(data, confirming)}
+      ${data.billing?.email ? `<section class="panel-card"><h2>Segurança da conta</h2><form id="password-form">
+        ${field('Senha atual','current','password','','required autocomplete="current-password" maxlength="128"')}
+        ${field('Nova senha','password','password','','required autocomplete="new-password" minlength="12" maxlength="128"')}
+        <p>A troca da senha encerra todas as sessões.</p><p class="form-error" role="alert"></p><button class="btn btn-outline">Alterar senha</button>
+        </form><button class="text-link" type="button" data-signout-all>Sair de todos os dispositivos</button></section>` : ''}</div>`;
 }
 
 const tabs = [...operationTabs, ...otherTabs];

@@ -44,9 +44,9 @@ export const displayDate = (day, options = { day:'2-digit', month:'short' }) => 
 export const formatSlug = (value) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 55).replace(/-$/g, '');
 export const initials = (value) => String(value).trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase();
 export const field = (label, name, type = 'text', value = '', extra = 'required') => `<label class="field"><span>${label}</span><input type="${type}" name="${name}" value="${html(value)}" ${extra}></label>`;
-export const responsibleInputs = ({ fullName = '', cpf = '' } = {}) =>
+export const responsibleInputs = ({ fullName = '', cpf = '', lastDigits = '' } = {}) =>
   field('Nome completo do responsável','fullName','text',fullName,'required maxlength="120" autocomplete="name"') +
-  field('CPF do responsável','cpf','text',cpf,'required maxlength="14" inputmode="numeric" placeholder="000.000.000-00"');
+  field('CPF do responsável','cpf','text',cpf,lastDigits ? `maxlength="14" inputmode="numeric" placeholder="Cadastrado · final ${html(lastDigits)}"` : 'required maxlength="14" inputmode="numeric" placeholder="000.000.000-00"');
 export const select = (label, name, options, selected = '', extra = '') => `<label class="field"><span>${label}</span><select name="${name}" aria-label="${html(label)}" required${extra ? ' ' + extra : ''}>${options.map(([value, text]) => `<option value="${html(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${html(text)}</option>`).join('')}</select></label>`;
 
 function animateSelectOption(option, withOutline = true) {

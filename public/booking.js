@@ -165,7 +165,9 @@ export function bookingForm(data, demoOnly = false) {
   return `<div class="panel-card-heading"><h2>Reserve seu horário</h2>${icon('calendar',22)}</div>
       ${demoOnly ? '<p class="form-hint">Agendamento de exemplo. Use dados fictícios.</p>' : ''}
       ${data.bookingAvailable !== false && services.length && team.length
-      ? `<form id="public-booking" data-slots>${bookingFields(data)}<button class="btn btn-primary btn-large" type="submit">${demoOnly ? 'Simular reserva' : 'Confirmar reserva'}</button></form>`
+      ? `<form id="public-booking" data-slots>${bookingFields(data)}${data.phoneVerification ? `<button class="btn btn-outline" type="button" data-send-sms>Enviar código por SMS</button>
+        ${field('Código recebido por SMS','code','text','','required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4,10}"')}
+        <p role="status" data-sms-status></p>` : ''}<button class="btn btn-primary btn-large" type="submit">${demoOnly ? 'Simular reserva' : 'Confirmar reserva'}</button></form>`
       : empty('calendar','Agenda indisponível','Tente mais tarde.')}`;
 }
 

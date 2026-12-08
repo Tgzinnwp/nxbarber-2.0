@@ -150,8 +150,10 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, port
       }
     }
     if (entry.checkout || !entry.checkout_key || Date.now() - entry.checkout_started >= day) {
-      await db.prepare('UPDATE nxbarber.stripe_billing SET checkout=NULL, checkout_key=?, checkout_started=? WHERE shop=?')
-        .run(randomUUID(), Date.now(), shop.id);
+      const reserved = await db.prepare(`UPDATE nxbarber.stripe_billing SET checkout=NULL, checkout_key=?, checkout_started=?
+        WHERE shop=? AND checkout IS NOT DISTINCT FROM ? AND checkout_key IS NOT DISTINCT FROM ?`)
+        .run(randomUUID(), Date.now(), shop.id, entry.checkout, entry.checkout_key);
+      if (!reserved.changes) throw new ApiError('O checkout está sendo atualizado. Tente novamente.', 409);
       entry = await read.get(shop.id);
     }
     const session = await stripe('checkout/sessions', {
@@ -164,7 +166,9 @@ export function createBilling(db, { localOwner, key, webhookSecret, prices, port
       success_url:origin + '/painel?aba=configuracoes&assinatura=confirmar',
       cancel_url:origin + '/painel?aba=configuracoes'
     }, entry.checkout_key);
-    await db.prepare('UPDATE nxbarber.stripe_billing SET checkout=? WHERE shop=?').run(session.id, shop.id);
+    const saved = await db.prepare('UPDATE nxbarber.stripe_billing SET checkout=? WHERE shop=? AND checkout_key=?')
+      .run(session.id, shop.id, entry.checkout_key);
+    if (!saved.changes) throw new ApiError('O checkout mudou. Atualize o painel.', 409);
     return session.url;
   }
 

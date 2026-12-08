@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "nodemailer": "10.6.3",
-    "pg": "8.23.0"
+    "pg": "8.23.0",
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.8"

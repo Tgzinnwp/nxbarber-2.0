@@ -36,6 +36,15 @@ export function createDatabase(connection, withTransaction) {
   return db;
 }
 
+export function tenantDatabase(withTransaction,shop) {
+  const scoped = operation => withTransaction(async client => {
+    await client.query('SET LOCAL ROLE nxbarber_tenant');
+    await client.query("SELECT set_config('nxbarber.shop', $1, true)",[shop]);
+    return operation(client);
+  });
+  return createDatabase({query:(sql,params) => scoped(client => client.query(sql,params))},scoped);
+}
+
 export async function migrate(client) {
   await client.query('SELECT pg_advisory_xact_lock(1876150942, 1)');
   await client.query('CREATE SCHEMA IF NOT EXISTS nxbarber');
@@ -51,6 +60,10 @@ export async function migrate(client) {
   if (!adminMigration.rows.length) {
     await client.query(await readFile(new URL('../drizzle/postgres/002_admin_mfa.sql', import.meta.url), 'utf8'));
     await client.query('INSERT INTO schema_migrations VALUES (2)');
+  }
+  if (!(await client.query('SELECT 1 FROM schema_migrations WHERE version=3')).rows.length) {
+    await client.query(await readFile(new URL('../drizzle/postgres/003_account_security.sql', import.meta.url), 'utf8'));
+    await client.query('INSERT INTO schema_migrations VALUES (3)');
   }
 }
 
@@ -96,8 +109,26 @@ export async function openDatabase(env = process.env) {
     }
   }
   try {
-    await withTransaction(migrate);
-    return { ...createDatabase(pool, withTransaction), close:() => pool.end() };
+    if (env.NXBARBER_RUN_MIGRATIONS === '0') {
+      const installed = await pool.query('SELECT version FROM nxbarber.schema_migrations WHERE version=3');
+      if (!installed.rowCount) throw new Error('Aplique a migração de segurança antes de iniciar.');
+    } else {
+      await withTransaction(migrate);
+    }
+    const db = createDatabase(pool,withTransaction);
+    if (env.NXBARBER_TENANT_RLS === '1') {
+      const {rows} = await pool.query(`SELECT current_user AS role, pg_has_role(current_user,'nxbarber_tenant','MEMBER') AS member`);
+      if (rows[0].role !== 'nxbarber_backend' || !rows[0].member) throw new Error('Confira a credencial restrita e as permissões RLS.');
+      await withTransaction(async client => {
+        await client.query('SET LOCAL ROLE nxbarber_tenant');
+        const guarded = await client.query(`SELECT bool_and(row_security_active(c.oid)) AS active
+          FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname='nxbarber' AND c.relname IN ('bookings','shops','shop_responsibles','ledger','team','services','photos','shop_primary_barbers')`);
+        if (!guarded.rows[0].active) throw new Error('Ative as políticas RLS do NxBarber antes de iniciar.');
+      });
+      db.forShop = shop => tenantDatabase(withTransaction,shop);
+    }
+    return { ...db, close:() => pool.end() };
   } catch (error) {
     await pool.end();
     throw error;

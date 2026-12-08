@@ -12,6 +12,7 @@ export function accountEntry(signup, search, loading = false) {
       ${signup ? '' : field('Senha','password','password','','required autocomplete="current-password" maxlength="128"')}
       <p class="form-error" role="alert"></p><button type="submit" class="btn btn-primary btn-large">${signup ? 'Enviar link de confirmação' : 'Entrar'}</button>
     </form>
+    ${signup ? '' : '<a class="text-link" href="/recuperar-senha">Esqueci minha senha</a>'}
     <a class="text-link back-home" href="${signup ? '/painel' + html(search) : '/cadastro'}">${signup ? 'Já tenho conta' : 'Criar conta'}</a>`}
     <div class="account-links"><a class="text-link back-home" href="/">${icon('left',15)} Voltar ao início</a></div>
   </div></main>`;
