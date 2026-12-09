@@ -64,8 +64,7 @@ function preview() {
 }
 
 export function landing(demoOnly = false) {
-  return `<header class="site-header landing-header"><div class="frame"><a href="/" class="landing-wordmark">Nx<span class="accent">Barber</span></a>
-    <nav aria-label="Acesso à plataforma"><a class="text-link" href="/demo">Demonstração</a>${demoOnly ? '' : '<a class="btn btn-outline" href="/painel">Entrar</a>'}</nav></div></header>
+  return `<header class="site-header landing-header"><a href="/" class="landing-wordmark">Nx<span class="accent">Barber</span></a></header>
   <main>
     <section class="hero" aria-labelledby="hero-heading">
       <div class="hero-shade"></div><div class="hero-photo" role="img" aria-label="Barbeiro realizando um corte com máquina"></div><div class="hero-fade"></div>

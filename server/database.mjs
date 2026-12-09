@@ -4,6 +4,18 @@ import { getCACertificates } from 'node:tls';
 import pg from 'pg';
 
 const schemaFile = new URL('../drizzle/postgres/001_initial.sql', import.meta.url);
+const requiredVersions = [1,2,3];
+
+async function schemaIsCurrent(pool) {
+  try {
+    const {rows} = await pool.query('SELECT version FROM nxbarber.schema_migrations');
+    return requiredVersions.every(version => rows.some(row => row.version === version));
+  } catch (error) {
+    // A fresh database has no migration table yet.
+    if (error.code === '42P01' || error.code === '3F000') return false;
+    throw error;
+  }
+}
 
 export function createDatabase(connection, withTransaction) {
   const context = new AsyncLocalStorage();
@@ -109,10 +121,8 @@ export async function openDatabase(env = process.env) {
     }
   }
   try {
-    if (env.NXBARBER_RUN_MIGRATIONS === '0') {
-      const installed = await pool.query('SELECT version FROM nxbarber.schema_migrations WHERE version=3');
-      if (!installed.rowCount) throw new Error('Aplique a migração de segurança antes de iniciar.');
-    } else {
+    if (!await schemaIsCurrent(pool)) {
+      if (env.NXBARBER_RUN_MIGRATIONS === '0') throw new Error('Aplique as migrações do NxBarber antes de iniciar.');
       await withTransaction(migrate);
     }
     const db = createDatabase(pool,withTransaction);

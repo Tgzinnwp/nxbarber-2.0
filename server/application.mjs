@@ -1,27 +1,16 @@
 import { createBookingVerification } from './booking-verification.mjs';
 import { mkdir, open, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 import { openDatabase } from './database.mjs';
-import { createSite, readPublicAsset } from './site.mjs';
 import { handleApi } from './api.mjs';
 import { createAuth } from './auth.mjs';
 import { createAdmin } from './admin.mjs';
 import { createBilling } from './billing.mjs';
-import { ApiError, send } from './responses.mjs';
-import { createClientSource } from './client-source.mjs';
 import { measureExistingPhotos } from './gallery.mjs';
 import { createVerificationMailer } from './verification-mail.mjs';
 
-export async function createRequestHandler({local,port}) {
+export async function initializeServices({local,publicUrl}) {
   const localOwner = local && !process.argv.includes('--accounts');
-  const publicUrl = new URL(local ? 'http://localhost:' + port : process.env.NXBARBER_PUBLIC_URL || 'https://nxbarber.discloud.app');
-  if (!local && (publicUrl.protocol !== 'https:' || publicUrl.username || publicUrl.password || publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash)) {
-    throw new Error('NXBARBER_PUBLIC_URL deve ser a origem HTTPS do site.');
-  }
-  const clientSource = createClientSource(local ? undefined : process.env.NXBARBER_TRUSTED_PROXIES);
-
   const directory = resolve(process.env.NXBARBER_DATA_DIR || (local ? '.local' : 'data'));
   const uploads = join(directory,'photos');
   await mkdir(directory,{recursive:true,mode:0o700});
@@ -84,44 +73,5 @@ export async function createRequestHandler({local,port}) {
   cleanupAdminPhotos();
   setInterval(cleanupAdminPhotos, 5 * 60 * 1000).unref();
   const phoneVerification = createBookingVerification(db,process.env);
-  const site = createSite(readPublicAsset,{handleApi});
-  return async function handleRequest(req,res) {
-    const headers = new Headers(req.headers);
-    const devHost = headers.get('host');
-    if (local && devHost !== '127.0.0.1:' + port && devHost !== 'localhost:' + port) {
-      res.writeHead(403).end();
-      return;
-    }
-    const options = {method:req.method,headers};
-    try {
-      const origin = local ? 'http://' + devHost : publicUrl.origin;
-      const url = new URL(origin + req.url);
-      const limit = url.pathname === '/api/gallery/upload' ? 4200000 : url.pathname === '/api/stripe/webhook' ? 1048576 : 32768;
-      let response;
-      if (Number(headers.get('content-length')) > limit) {
-        response = send({error:'O conteúdo enviado excede o tamanho permitido.'},413);
-      } else {
-        if (!['GET','HEAD'].includes(req.method)) {
-          let size = 0;
-          options.body = Readable.toWeb(req).pipeThrough(new TransformStream({
-            transform(chunk, controller) {
-              size += chunk.byteLength;
-              if (size > limit) throw new ApiError('O conteúdo enviado excede o tamanho permitido.',413);
-              controller.enqueue(chunk);
-            }
-          }));
-          options.duplex = 'half';
-        }
-        const source = clientSource(req.socket.remoteAddress,headers.get('x-forwarded-for'));
-        response = await site.fetch(new Request(url,options),{db,photos,auth,billing,admin,local,source,phoneVerification});
-      }
-      res.writeHead(response.status,Object.fromEntries(response.headers));
-      if (response.body) await pipeline(Readable.fromWeb(response.body),res);
-      else res.end();
-    } catch (error) {
-      console.error('Falha ao processar a requisição',error?.name,error?.code);
-      if (!res.headersSent) res.writeHead(500);
-      res.end();
-    }
-  };
+  return {db,photos,auth,billing,admin,phoneVerification,handleApi};
 }

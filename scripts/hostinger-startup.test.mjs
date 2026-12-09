@@ -60,6 +60,14 @@ test('a entrada do hPanel atende HTTP enquanto o banco inicia e libera a aplicaÃ
   assert.equal(pending.headers.get('cache-control'),'no-store');
   assert.equal((await pending.json()).status,'starting');
   const navigation = path => fetch('http://127.0.0.1:' + port + path,{headers:{accept:'text/html'}});
+  const home = await navigation('/');
+  assert.equal(home.status,200);
+  assert.match(await home.text(),/id="hero-heading"/);
+  for (const path of ['/demo','/b/estudio-nx','/home.js','/styles.css']) {
+    const response = await request(path);
+    assert.equal(response.status,200,path);
+    await response.arrayBuffer();
+  }
   const login = await navigation('/administracao');
   assert.equal(login.status,503);
   assert.match(login.headers.get('content-type'),/text\/html/);

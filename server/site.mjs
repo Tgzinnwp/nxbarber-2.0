@@ -24,6 +24,15 @@ const security = {
   'content-security-policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
 };
 
+function startingResponse(request, navigation) {
+  const headers = {...security,'cache-control':'no-store','referrer-policy':'no-referrer','retry-after':'2'};
+  if (navigation && request.method === 'GET' && request.headers.get('accept')?.includes('text/html')) {
+    const page = '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2"><title>Iniciando · NxBarber</title><main><h1>O NxBarber está iniciando</h1><p>Esta página será atualizada automaticamente.</p></main></html>';
+    return new Response(page,{status:503,headers:{...headers,'content-type':'text/html; charset=utf-8'}});
+  }
+  return Response.json({app:'nxbarber',status:'starting',error:'O NxBarber está iniciando. Tente novamente em instantes.'},{status:503,headers});
+}
+
 export async function readPublicAsset(path) {
   const file = resolve(publicRoot,'.' + path);
   if (!file.startsWith(publicRoot + sep)) return null;
@@ -39,6 +48,7 @@ export function createSite(getAsset, { handleApi, demoOnly = false } = {}) {
   return {
     async fetch(request, env) {
       const pathname = new URL(request.url).pathname;
+      if (env?.starting && (pathname === '/healthz' || pathname.startsWith('/api/'))) return startingResponse(request,false);
       if (pathname === '/healthz' && request.method === 'GET') return Response.json({status:'ok',app:'nxbarber',...(demoOnly ? {mode:'demo'} : {})});
       if (pathname.startsWith('/api/')) return handleApi ? handleApi(request, env) : notFound();
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, {status:405});
@@ -51,6 +61,7 @@ export function createSite(getAsset, { handleApi, demoOnly = false } = {}) {
       if (pathname === '/admin.html') return notFound();
       const isPage = !pathname.split('/').at(-1).includes('.');
       if (isPage && !appPages.has(page) && !/^\/b\/[a-z0-9-]+$/.test(page)) return notFound();
+      if (env?.starting && isPage && !demoPages.has(page)) return startingResponse(request,true);
       if (demoOnly && isPage) {
         if (page === '/painel' || page === '/cadastro') {
           return new Response(null,{status:302,headers:{location:'/demo','cache-control':'no-store'}});
