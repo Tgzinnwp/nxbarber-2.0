@@ -68,6 +68,9 @@ svg { flex: none; }
 .header-login:hover { color: var(--accent); }
 .header-actions { display: flex; align-items: center; gap: 22px; }
 .landing-header { min-height: 73px; display: grid; place-items: center; }
+.landing-header > .frame,.landing-header nav { display: flex; align-items: center; gap: 14px; }
+.landing-header > .frame { justify-content: space-between; }
+.preview-link:is(:hover,:focus-visible) { text-decoration: underline; }
 .landing-wordmark { display: inline-block; font-size: clamp(1.65rem,3vw,2.1rem); font-weight: 700; letter-spacing: -.065em; animation: wordmark-float 7s ease-in-out infinite; }
 @keyframes wordmark-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
 .hero { min-height: 620px; display: grid; isolation: isolate; overflow: hidden; position: relative; background: var(--bg); }
@@ -743,7 +746,9 @@ dialog::backdrop { background: #0c0a08b8; backdrop-filter: blur(3px); }
   .section-heading { margin-bottom: 24px; }
   .section-heading h2 { font-size: clamp(2.8rem,10.9vw,4.3rem); }
   .preview-workspace { grid-template-columns: 1fr; }
-  .preview-side { display: none; }
+  .preview-side { min-width: 0; padding: 4px; border: 0; }
+  .preview-side .preview-name { display: none; }
+  .preview-side nav { display: flex; flex-wrap: wrap; }
   .preview-chrome { padding-inline: 9px; }
   .preview-chrome a,.preview-chrome span { font-size: .66rem; }
   .preview-main { padding: 10px; }

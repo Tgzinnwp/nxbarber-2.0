@@ -47,10 +47,10 @@ function preview() {
     <div class="preview-workspace">
       <aside class="preview-side">
         <div class="preview-name"><span class="brand-icon">${icon('scissors',16)}</span><span>Estúdio NX</span></div>
-        ${[['grid','Visão geral'],['calendar','Agenda'],['users','Equipe'],['wallet','Caixa'],['image','Galeria']].map(([symbol,label],i) => `<div class="preview-link ${i === 1 ? 'selected' : ''}">${icon(symbol,15)} ${label}</div>`).join('')}
+        <nav aria-label="Explorar o painel demonstrativo">${[['inicio','grid','Visão geral'],['agenda','calendar','Agenda'],['equipe','users','Equipe'],['financeiro','wallet','Caixa'],['galeria','image','Galeria']].map(([tab,symbol,label]) => `<a href="/demo?aba=${tab}" class="preview-link ${tab === 'agenda' ? 'selected' : ''}">${icon(symbol,15)} ${label}</a>`).join('')}</nav>
       </aside>
       <div class="preview-main">
-        <div class="preview-title"><strong>Agenda</strong><span class="mini-button">${icon('plus',14)} Novo agendamento</span></div>
+        <div class="preview-title"><strong>Agenda</strong><a class="mini-button" href="/b/estudio-nx#agendar">${icon('plus',14)} Novo agendamento</a></div>
         <div class="preview-date"><strong>18 – 22 de maio</strong><span>Todos os profissionais ${icon('down',13)}</span></div>
         <div class="preview-calendar"><div class="calendar-spacer"></div>${dates.map((day,i) => `<div class="preview-day ${i === 2 ? 'selected' : ''}">${day}<b>${18 + i}</b></div>`).join('')}
           ${['09:00','10:00','11:00','12:00'].map((hour,y) => `<div class="preview-hour">${hour}</div>${dates.map((_,x) => {
@@ -64,7 +64,8 @@ function preview() {
 }
 
 export function landing(demoOnly = false) {
-  return `<header class="site-header landing-header"><a href="/" class="landing-wordmark">Nx<span class="accent">Barber</span></a></header>
+  return `<header class="site-header landing-header"><div class="frame"><a href="/" class="landing-wordmark">Nx<span class="accent">Barber</span></a>
+    <nav aria-label="Acesso à plataforma"><a class="text-link" href="/demo">Demonstração</a>${demoOnly ? '' : '<a class="btn btn-outline" href="/painel">Entrar</a>'}</nav></div></header>
   <main>
     <section class="hero" aria-labelledby="hero-heading">
       <div class="hero-shade"></div><div class="hero-photo" role="img" aria-label="Barbeiro realizando um corte com máquina"></div><div class="hero-fade"></div>
@@ -74,7 +75,7 @@ export function landing(demoOnly = false) {
           <p>O NxBarber reúne agenda online, equipe e caixa num só painel para sua barbearia.</p>
           <div class="hero-actions">${demoOnly
             ? `<a class="btn btn-primary btn-large" href="/demo">${icon('play',17)} Explorar demonstração</a><a class="btn btn-outline btn-large" href="/b/estudio-nx#agendar">Simular agendamento</a>`
-            : `<a class="btn btn-primary btn-large" href="/cadastro">Testar grátis</a><a class="btn btn-outline btn-large" href="/demo">${icon('play',17)} Ver o painel</a>`}</div>
+            : `<a class="btn btn-primary btn-large" href="/cadastro">Testar grátis</a><a class="btn btn-outline btn-large" href="/demo">${icon('play',17)} Ver demonstração</a>`}</div>
           <div class="hero-note">${icon('check',15)} ${demoOnly ? 'Dados fictícios <span></span> Sem cadastro' : '14 dias grátis <span></span> Sem cartão'}</div>
         </div>
       </div>

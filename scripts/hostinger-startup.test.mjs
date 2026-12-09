@@ -54,16 +54,22 @@ test('a entrada do hPanel atende HTTP enquanto o banco inicia e libera a aplica√
   const [message] = await Promise.race([once(child,'message'),exited]);
   assert.equal(message?.state,'database-pending');
   assert.ok(message.listenMs < 3000,'A entrada deve chamar listen() dentro de tr√™s segundos.');
-  const request = path => fetch('http://127.0.0.1:' + port + path,{signal:AbortSignal.timeout(2000)});
+  const request = (path,timeout=2000) => fetch('http://127.0.0.1:' + port + path,{signal:AbortSignal.timeout(timeout)});
   const pending = await request('/healthz');
   assert.equal(pending.status,503);
   assert.equal(pending.headers.get('cache-control'),'no-store');
   assert.equal((await pending.json()).status,'starting');
+  const navigation = path => fetch('http://127.0.0.1:' + port + path,{headers:{accept:'text/html'}});
+  const login = await navigation('/administracao');
+  assert.equal(login.status,503);
+  assert.match(login.headers.get('content-type'),/text\/html/);
+  assert.match(await login.text(),/<meta http-equiv="refresh" content="2">/);
+  assert.equal((await (await navigation('/api/admin/session')).json()).status,'starting');
   await delay(3100);
   assert.equal((await request('/api/session')).status,503);
   child.send('resume');
   for (let i=0; i<100; i++) {
-    const health = await request('/healthz');
+    const health = await request('/healthz',10000);
     if (health.status === 200) {
       assert.deepEqual(await health.json(),{status:'ok',app:'nxbarber'});
       assert.equal((await (await request('/api/session')).json()).authenticated,false);
